@@ -7,11 +7,11 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
-import { t } from "./i18n/es";
+import { errorText, t } from "./i18n/es";
 import { isMissingCommand } from "./lib/tauri";
 import type { InvoiceSummary, RecurringGenerateResult, RecurringInput, RecurringInvoice, RecurringRun } from "./types";
 import { toast } from "./ui/Toast";
-import { action, run, type Model } from "./useCumpleFactura";
+import { action, type Model } from "./useCumpleFactura";
 
 export function useRecurring(m: Model) {
   const [items, setItems] = useState<RecurringInvoice[]>([]);
@@ -50,7 +50,7 @@ export function useRecurring(m: Model) {
       await load();
     } catch (error) {
       if (isMissingCommand(error)) setAvailable(false);
-      else if (!quiet) await run(() => Promise.reject(error)).catch(() => undefined);
+      else if (!quiet) toast(errorText(error), "err");
     }
   }
 

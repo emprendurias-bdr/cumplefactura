@@ -14,7 +14,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
-import { t } from "./i18n/es";
+import { errorText, t } from "./i18n/es";
 import { ISSUED_STATUSES } from "./lib/progress";
 import { isMissingCommand } from "./lib/tauri";
 import type {
@@ -25,6 +25,7 @@ import type {
   VerifactuSubmissionSummary,
   VerifactuXmlResult,
 } from "./types";
+import { toast } from "./ui/Toast";
 import { action, need, run, type Model } from "./useCumpleFactura";
 
 /** Una hora: reintento mínimo de la Orden HAC/1177/2024, art. 16.4. */
@@ -202,8 +203,8 @@ export function useVerifactu(m: Model) {
     try {
       return await invoke<AnulacionRejection | null>("invoice_anulacion_rejection", { invoiceId });
     } catch (error) {
-      if (isMissingCommand(error)) return null;
-      return run(() => Promise.reject(error));
+      if (!isMissingCommand(error)) toast(errorText(error), "err");
+      return null;
     }
   }
 

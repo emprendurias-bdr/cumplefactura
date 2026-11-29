@@ -9,7 +9,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { t } from "./i18n/es";
+import { errorText, t } from "./i18n/es";
 import { href } from "./lib/routes";
 import { isMissingCommand } from "./lib/tauri";
 import { go } from "./shell/useRoute";
@@ -22,6 +22,7 @@ import type {
   CommercialStatus,
   Invoice,
 } from "./types";
+import { toast } from "./ui/Toast";
 import { action, need, run, type Model } from "./useCumpleFactura";
 
 export function useDocuments(m: Model) {
@@ -63,7 +64,7 @@ export function useDocuments(m: Model) {
       setAvailable(true);
     } catch (error) {
       if (isMissingCommand(error)) setAvailable(false);
-      else await run(() => Promise.reject(error)).catch(() => undefined);
+      else toast(errorText(error), "err");
     } finally {
       setLoading(false);
     }

@@ -19,11 +19,11 @@ import type { Model } from "../../useCumpleFactura";
 import type { Ctx } from "../ctx";
 
 const PRESETS = [
-  { preset: "VENDI", example: "VENDI202601" },
-  { preset: "AL", example: "AL-001" },
-  { preset: "C", example: "C-001" },
-  { preset: "I", example: "I-001" },
-] as const;
+  { example: "V202601", preset: { label: "Ventas", series_code: "V", include_year: true, separator: "", padding: 2 } },
+  { example: "AL-001", preset: { label: "Alquiler", series_code: "AL", include_year: false, separator: "-", padding: 3 } },
+  { example: "C-001", preset: { label: "Construcción", series_code: "C", include_year: false, separator: "-", padding: 3 } },
+  { example: "I-001", preset: { label: "Inmovilizado", series_code: "I", include_year: false, separator: "-", padding: 3 } },
+];
 
 export function SeriesFields({ m }: { m: Model }) {
   const f = m.seriesForm;
@@ -51,7 +51,7 @@ export function SeriesFields({ m }: { m: Model }) {
       <div className="cf-row cf-wide">
         <span className="bdr-label">{t("series.ejemplos")}</span>
         {PRESETS.map(({ preset, example }) => (
-          <Button key={preset} size="sm" variant="ghost" onClick={() => m.applySeriesPreset(preset)}>
+          <Button key={example} size="sm" variant="ghost" onClick={() => m.applySeriesPreset(preset)}>
             {t("series.usar", { ejemplo: example })}
           </Button>
         ))}

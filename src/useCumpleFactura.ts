@@ -73,13 +73,6 @@ import { toast } from "./ui/Toast";
 
 type Pages = { invoice: number; audit: number; fiscal: number };
 
-const SERIES_PRESETS: Record<string, Pick<SeriesForm, "label" | "series_code" | "include_year" | "separator" | "padding">> = {
-  VENDI: { label: "Vendingsaiz Aragón", series_code: "VENDI", include_year: true, separator: "", padding: 2 },
-  AL: { label: "Alquiler", series_code: "AL", include_year: false, separator: "-", padding: 3 },
-  C: { label: "Construcción", series_code: "C", include_year: false, separator: "-", padding: 3 },
-  I: { label: "Inmovilizado", series_code: "I", include_year: false, separator: "-", padding: 3 },
-};
-
 /** Lanza un error con `message` si falta `value`; el toast lo muestra. */
 export function need<T>(value: T | null | undefined, message: string): T {
   if (value === null || value === undefined) throw new Error(message);
@@ -228,7 +221,7 @@ export function useCumpleFactura() {
     setProductForm((current) => ({ ...current, [field]: value }));
   const updateSeriesForm = <K extends keyof SeriesForm>(field: K, value: SeriesForm[K]) =>
     setSeriesForm((current) => ({ ...current, [field]: value }));
-  const applySeriesPreset = (preset: keyof typeof SERIES_PRESETS) => setSeriesForm((current) => ({ ...current, ...SERIES_PRESETS[preset] }));
+  const applySeriesPreset = (preset: Partial<SeriesForm>) => setSeriesForm((current) => ({ ...current, ...preset }));
   const updateFilter = (field: keyof InvoiceFilterForm, value: string) => setFilters((current) => ({ ...current, [field]: value }));
   const setPath = (key: PathKey, value: string) => setPaths((current) => ({ ...current, [key]: value }));
 

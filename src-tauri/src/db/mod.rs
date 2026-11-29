@@ -138,6 +138,21 @@ pub fn migrations() -> Vec<Migration> {
             name: "r2_documentos_cobros_logo",
             sql: include_str!("migrations/012_r2_documentos_cobros_logo.sql"),
         },
+        Migration {
+            version: 13,
+            name: "num_serie",
+            sql: include_str!("migrations/013_num_serie.sql"),
+        },
+        Migration {
+            version: 14,
+            name: "cliente_id_otro",
+            sql: include_str!("migrations/014_cliente_id_otro.sql"),
+        },
+        Migration {
+            version: 15,
+            name: "desglose_lineas",
+            sql: include_str!("migrations/015_desglose_lineas.sql"),
+        },
     ]
 }
 

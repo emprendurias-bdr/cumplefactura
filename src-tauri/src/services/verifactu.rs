@@ -8,6 +8,8 @@
 //! VERI*FACTU los registros no se firman (RD 1007/2023 art. 16.3); basta la huella.
 
 use crate::db::{InvoicePdfData, PreviousInvoiceLink};
+use crate::domain::fabricante;
+use crate::domain::tax::VatTreatment;
 use chrono::{DateTime, Datelike};
 use std::collections::BTreeMap;
 use std::fs;
@@ -159,16 +161,14 @@ pub fn build_verifactu_xml_draft(
     invoice: &InvoicePdfData,
     previous: Option<&PreviousInvoiceLink>,
 ) -> Result<String, String> {
-    let number = invoice
-        .number
-        .ok_or_else(|| "VERI*FACTU XML requires an issued invoice number".to_string())?;
+    let current_invoice_number = invoice_num_serie(invoice)?;
     let issued_at = invoice
         .issued_at
         .as_deref()
         .ok_or_else(|| "VERI*FACTU XML requires issued_at".to_string())?;
+    let generated_at = record_generated_at(invoice)?;
     let expedition_date = aeat_date(issued_at)?;
     let description = operation_description(invoice);
-    let current_invoice_number = format_invoice_number(&invoice.series, number);
     let invoice_type = registro_alta_invoice_type(invoice)?;
     let fiscal_hash = calculate_invoice_registro_alta_hash(invoice, previous)?;
     let mut xml = String::new();
@@ -189,7 +189,7 @@ pub fn build_verifactu_xml_draft(
     push_text(&mut xml, 6, "sf:IDVersion", "1.0");
     xml.push_str("      <sf:IDFactura>\n");
     push_text(&mut xml, 8, "sf:IDEmisorFactura", &invoice.company_tax_id);
-    push_text(&mut xml, 8, "sf:NumSerieFactura", &current_invoice_number);
+    push_text(&mut xml, 8, "sf:NumSerieFactura", current_invoice_number);
     push_text(&mut xml, 8, "sf:FechaExpedicionFactura", &expedition_date);
     xml.push_str("      </sf:IDFactura>\n");
     push_text(
@@ -206,18 +206,8 @@ pub fn build_verifactu_xml_draft(
         push_text(&mut xml, 6, "sf:FechaOperacion", &expedition_date);
     }
     push_text(&mut xml, 6, "sf:DescripcionOperacion", &description);
-    xml.push_str("      <sf:Destinatarios>\n");
-    xml.push_str("        <sf:IDDestinatario>\n");
-    push_text(
-        &mut xml,
-        10,
-        "sf:NombreRazon",
-        &invoice.customer_display_name,
-    );
-    push_text(&mut xml, 10, "sf:NIF", &invoice.customer_tax_id);
-    xml.push_str("        </sf:IDDestinatario>\n");
-    xml.push_str("      </sf:Destinatarios>\n");
-    push_tax_breakdown(&mut xml, invoice);
+    push_recipient(&mut xml, invoice, invoice_type)?;
+    push_tax_breakdown(&mut xml, invoice)?;
     push_text(&mut xml, 6, "sf:CuotaTotal", &money(invoice.tax_cents));
     push_text(&mut xml, 6, "sf:ImporteTotal", &money(invoice.total_cents));
     xml.push_str("      <sf:Encadenamiento>\n");
@@ -225,12 +215,7 @@ pub fn build_verifactu_xml_draft(
         let previous_date = aeat_date(&previous.issued_at)?;
         xml.push_str("        <sf:RegistroAnterior>\n");
         push_text(&mut xml, 10, "sf:IDEmisorFactura", &previous.company_tax_id);
-        push_text(
-            &mut xml,
-            10,
-            "sf:NumSerieFactura",
-            &format_invoice_number(&previous.series, previous.number),
-        );
+        push_text(&mut xml, 10, "sf:NumSerieFactura", &previous.num_serie);
         push_text(&mut xml, 10, "sf:FechaExpedicionFactura", &previous_date);
         push_text(
             &mut xml,
@@ -244,7 +229,7 @@ pub fn build_verifactu_xml_draft(
     }
     xml.push_str("      </sf:Encadenamiento>\n");
     push_system_info(&mut xml, invoice);
-    push_text(&mut xml, 6, "sf:FechaHoraHusoGenRegistro", issued_at);
+    push_text(&mut xml, 6, "sf:FechaHoraHusoGenRegistro", generated_at);
     push_text(&mut xml, 6, "sf:TipoHuella", "01");
     push_text(&mut xml, 6, "sf:Huella", &fiscal_hash);
     xml.push_str("    </sf:RegistroAlta>\n");
@@ -260,17 +245,14 @@ pub fn build_verifactu_anulacion_xml_draft(
     previous: &PreviousInvoiceLink,
     generated_at: &str,
 ) -> Result<String, String> {
-    let number = invoice
-        .number
-        .ok_or_else(|| "VERI*FACTU anulacion XML requires an issued invoice number".to_string())?;
+    let invoice_number = invoice_num_serie(invoice)?;
     let issued_at = invoice
         .issued_at
         .as_deref()
         .ok_or_else(|| "VERI*FACTU anulacion XML requires issued_at".to_string())?;
     let expedition_date = aeat_date(issued_at)?;
-    let invoice_number = format_invoice_number(&invoice.series, number);
     let previous_date = aeat_date(&previous.issued_at)?;
-    let previous_invoice_number = format_invoice_number(&previous.series, previous.number);
+    let previous_invoice_number = previous.num_serie.as_str();
     let cancellation_hash =
         calculate_invoice_registro_anulacion_hash(invoice, &previous.fiscal_hash, generated_at)?;
     let mut xml = String::new();
@@ -296,7 +278,7 @@ pub fn build_verifactu_anulacion_xml_draft(
         "sf:IDEmisorFacturaAnulada",
         &invoice.company_tax_id,
     );
-    push_text(&mut xml, 8, "sf:NumSerieFacturaAnulada", &invoice_number);
+    push_text(&mut xml, 8, "sf:NumSerieFacturaAnulada", invoice_number);
     push_text(
         &mut xml,
         8,
@@ -307,7 +289,7 @@ pub fn build_verifactu_anulacion_xml_draft(
     xml.push_str("      <sf:Encadenamiento>\n");
     xml.push_str("        <sf:RegistroAnterior>\n");
     push_text(&mut xml, 10, "sf:IDEmisorFactura", &previous.company_tax_id);
-    push_text(&mut xml, 10, "sf:NumSerieFactura", &previous_invoice_number);
+    push_text(&mut xml, 10, "sf:NumSerieFactura", previous_invoice_number);
     push_text(&mut xml, 10, "sf:FechaExpedicionFactura", &previous_date);
     push_text(
         &mut xml,
@@ -335,14 +317,12 @@ pub fn calculate_invoice_registro_alta_hash(
 ) -> Result<String, String> {
     IssuedAlta {
         issuer_tax_id: &invoice.company_tax_id,
-        series: &invoice.series,
-        number: invoice
-            .number
-            .ok_or_else(|| "VERI*FACTU hash requires an issued invoice number".to_string())?,
+        invoice_number: invoice_num_serie(invoice)?,
         issued_at: invoice
             .issued_at
             .as_deref()
             .ok_or_else(|| "VERI*FACTU hash requires issued_at".to_string())?,
+        generated_at: record_generated_at(invoice)?,
         tax_cents: invoice.tax_cents,
         total_cents: invoice.total_cents,
         invoice_type: registro_alta_invoice_type(invoice)?,
@@ -354,10 +334,12 @@ pub fn calculate_invoice_registro_alta_hash(
 /// Factura emitida tal y como entra en la huella de su RegistroAlta.
 pub struct IssuedAlta<'a> {
     pub issuer_tax_id: &'a str,
-    pub series: &'a str,
-    pub number: i64,
-    /// RFC 3339; es a la vez fecha de expedición y `FechaHoraHusoGenRegistro`.
+    /// `NumSerieFactura` guardado en la factura.
+    pub invoice_number: &'a str,
+    /// RFC 3339; solo da la fecha de expedición.
     pub issued_at: &'a str,
+    /// `FechaHoraHusoGenRegistro`: momento de generación del registro (reloj del sistema).
+    pub generated_at: &'a str,
     pub tax_cents: i64,
     pub total_cents: i64,
     /// `TipoFactura` AEAT (F1, F2, R1…).
@@ -369,13 +351,13 @@ impl IssuedAlta<'_> {
     pub fn hash(&self) -> Result<String, String> {
         Ok(AltaHash {
             issuer_tax_id: self.issuer_tax_id,
-            invoice_number: &format_invoice_number(self.series, self.number),
+            invoice_number: self.invoice_number,
             expedition_date: &aeat_date(self.issued_at)?,
             invoice_type: self.invoice_type,
             tax_total: &money(self.tax_cents),
             invoice_total: &money(self.total_cents),
             previous_hash: self.previous_hash,
-            generated_at: self.issued_at,
+            generated_at: self.generated_at,
         }
         .hash())
     }
@@ -414,17 +396,13 @@ pub fn calculate_invoice_registro_anulacion_hash(
     previous_hash: &str,
     generated_at: &str,
 ) -> Result<String, String> {
-    let number = invoice
-        .number
-        .ok_or_else(|| "VERI*FACTU anulacion hash requires an issued invoice number".to_string())?;
     let issued_at = invoice
         .issued_at
         .as_deref()
         .ok_or_else(|| "VERI*FACTU anulacion hash requires issued_at".to_string())?;
     calculate_issued_invoice_registro_anulacion_hash(
         &invoice.company_tax_id,
-        &invoice.series,
-        number,
+        invoice_num_serie(invoice)?,
         issued_at,
         previous_hash,
         generated_at,
@@ -434,15 +412,14 @@ pub fn calculate_invoice_registro_anulacion_hash(
 /// Huella Anulación para factura emitida.
 pub fn calculate_issued_invoice_registro_anulacion_hash(
     issuer_tax_id: &str,
-    series: &str,
-    number: i64,
+    invoice_number: &str,
     issued_at: &str,
     previous_hash: &str,
     generated_at: &str,
 ) -> Result<String, String> {
     Ok(AnulacionHash {
         issuer_tax_id,
-        invoice_number: &format_invoice_number(series, number),
+        invoice_number,
         expedition_date: &aeat_date(issued_at)?,
         previous_hash,
         generated_at,
@@ -482,27 +459,64 @@ fn aeat_hash(fields: &[(&str, &str)]) -> String {
     fiscal_contract::sha256_hex(material.as_bytes()).to_uppercase()
 }
 
-/// Bloque Desglose/Impuesto del XML Alta.
-fn push_tax_breakdown(xml: &mut String, invoice: &InvoicePdfData) {
-    let mut groups: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
+/// Bloque Desglose del XML Alta: un `DetalleDesglose` por calificación, tipo y recargo, con
+/// las sumas guardadas en las líneas (las facturas ya emitidas dan el mismo XML).
+///
+/// - Impuesto `01` (IVA) y ClaveRegimen `01` (régimen general) siempre: IGIC, IPSI y los
+///   regímenes especiales no están implementados (listas L1 y L8A de la Orden HAC/1177/2024).
+/// - S1: tipo, cuota y, si lo hay, recargo de equivalencia.
+/// - S2: tipo y cuota a 0; la cuota la declara el destinatario (Ley 37/1992 art. 84.Uno.2º).
+/// - E1–E6 (`OperacionExenta`), N1 y N2: solo la base o el importe no sujeto.
+fn push_tax_breakdown(xml: &mut String, invoice: &InvoicePdfData) -> Result<(), String> {
+    let mut groups: BTreeMap<(VatTreatment, i64, i64), (i64, i64, i64)> = BTreeMap::new();
     for line in &invoice.lines {
-        let entry = groups.entry(line.tax_rate_basis_points).or_insert((0, 0));
+        let entry = groups
+            .entry((
+                line.vat_treatment,
+                line.tax_rate_basis_points,
+                line.surcharge_rate_basis_points,
+            ))
+            .or_insert((0, 0, 0));
         entry.0 += line.taxable_base_cents;
         entry.1 += line.tax_cents;
+        entry.2 += line.surcharge_cents;
+    }
+    // XSD: `DetalleDesglose` maxOccurs="12".
+    if groups.len() > 12 {
+        return Err(format!("desglose_too_many_groups:{}", groups.len()));
     }
 
     xml.push_str("      <sf:Desglose>\n");
-    for (rate, (base, tax)) in groups {
+    for ((treatment, rate, surcharge_rate), (base, tax, surcharge)) in groups {
         xml.push_str("        <sf:DetalleDesglose>\n");
         push_text(xml, 10, "sf:Impuesto", "01");
         push_text(xml, 10, "sf:ClaveRegimen", "01");
-        push_text(xml, 10, "sf:CalificacionOperacion", "S1");
-        push_text(xml, 10, "sf:TipoImpositivo", &rate_value(rate));
+        if treatment.is_exempt() {
+            push_text(xml, 10, "sf:OperacionExenta", treatment.code());
+        } else {
+            push_text(xml, 10, "sf:CalificacionOperacion", treatment.code());
+        }
+        let charges_vat = matches!(treatment, VatTreatment::S1 | VatTreatment::S2);
+        if charges_vat {
+            push_text(xml, 10, "sf:TipoImpositivo", &rate_value(rate));
+        }
         push_text(xml, 10, "sf:BaseImponibleOimporteNoSujeto", &money(base));
-        push_text(xml, 10, "sf:CuotaRepercutida", &money(tax));
+        if charges_vat {
+            push_text(xml, 10, "sf:CuotaRepercutida", &money(tax));
+        }
+        if surcharge_rate != 0 {
+            push_text(
+                xml,
+                10,
+                "sf:TipoRecargoEquivalencia",
+                &rate_value(surcharge_rate),
+            );
+            push_text(xml, 10, "sf:CuotaRecargoEquivalencia", &money(surcharge));
+        }
         xml.push_str("        </sf:DetalleDesglose>\n");
     }
     xml.push_str("      </sf:Desglose>\n");
+    Ok(())
 }
 
 /// Bloque FacturasRectificadas / TipoRectificativa si aplica.
@@ -524,12 +538,7 @@ fn push_rectification_info(xml: &mut String, invoice: &InvoicePdfData) -> Result
     xml.push_str("      <sf:FacturasRectificadas>\n");
     xml.push_str("        <sf:IDFacturaRectificada>\n");
     push_text(xml, 10, "sf:IDEmisorFactura", &source.company_tax_id);
-    push_text(
-        xml,
-        10,
-        "sf:NumSerieFactura",
-        &format_invoice_number(&source.series, source.number),
-    );
+    push_text(xml, 10, "sf:NumSerieFactura", &source.num_serie);
     push_text(xml, 10, "sf:FechaExpedicionFactura", &source_date);
     xml.push_str("        </sf:IDFacturaRectificada>\n");
     xml.push_str("      </sf:FacturasRectificadas>\n");
@@ -541,29 +550,91 @@ fn push_rectification_info(xml: &mut String, invoice: &InvoicePdfData) -> Result
             "sf:BaseRectificada",
             &money(source.taxable_base_cents),
         );
-        push_text(xml, 8, "sf:CuotaRectificada", &money(source.tax_cents));
+        // CuotaRectificada es solo IVA; el recargo va aparte (`DesgloseRectificacionType`).
+        push_text(
+            xml,
+            8,
+            "sf:CuotaRectificada",
+            &money(source.tax_cents - source.surcharge_cents),
+        );
+        if source.surcharge_cents != 0 {
+            push_text(
+                xml,
+                8,
+                "sf:CuotaRecargoRectificado",
+                &money(source.surcharge_cents),
+            );
+        }
         xml.push_str("      </sf:ImporteRectificacion>\n");
     }
     Ok(())
 }
 
-/// Bloque SistemaInformatico (SIF local CumpleFactura).
+/// Bloque Destinatarios. La simplificada (F2) no lo lleva: RD 1619/2012 art. 7.1 no exige
+/// identificar al destinatario y la AEAT rechaza el bloque en F2 (validaciones de `TipoFactura`).
+/// Cliente español: `NIF`; extranjero: `IDOtro` (CodigoPais, IDType L7, ID).
+fn push_recipient(
+    xml: &mut String,
+    invoice: &InvoicePdfData,
+    invoice_type: &str,
+) -> Result<(), String> {
+    if invoice_type == "F2" {
+        return Ok(());
+    }
+    xml.push_str("      <sf:Destinatarios>\n");
+    xml.push_str("        <sf:IDDestinatario>\n");
+    push_text(xml, 10, "sf:NombreRazon", &invoice.customer_display_name);
+    match invoice
+        .customer_id_type
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        None if invoice.customer_country_code == "ES" => {
+            push_text(xml, 10, "sf:NIF", &invoice.customer_tax_id)
+        }
+        // Cliente extranjero guardado antes de N2, sin tipo de identificación.
+        None => return Err("foreign_customer_id_type_required".to_string()),
+        Some(id_type) => {
+            xml.push_str("          <sf:IDOtro>\n");
+            push_text(xml, 12, "sf:CodigoPais", &invoice.customer_country_code);
+            push_text(xml, 12, "sf:IDType", id_type);
+            push_text(xml, 12, "sf:ID", &invoice.customer_tax_id);
+            xml.push_str("          </sf:IDOtro>\n");
+        }
+    }
+    xml.push_str("        </sf:IDDestinatario>\n");
+    xml.push_str("      </sf:Destinatarios>\n");
+    Ok(())
+}
+
+/// Bloque SistemaInformatico: datos del productor del SIF, no del emisor (Orden HAC/1177/2024,
+/// «Diseño de registro», bloque `SistemaInformatico` y su nota).
 fn push_system_info(xml: &mut String, invoice: &InvoicePdfData) {
     xml.push_str("      <sf:SistemaInformatico>\n");
-    push_text(xml, 8, "sf:NombreRazon", &invoice.company_legal_name);
-    push_text(xml, 8, "sf:NIF", &invoice.company_tax_id);
-    push_text(xml, 8, "sf:NombreSistemaInformatico", "CumpleFactura");
-    push_text(xml, 8, "sf:IdSistemaInformatico", "CF");
-    push_text(xml, 8, "sf:Version", env!("CARGO_PKG_VERSION"));
+    push_text(xml, 8, "sf:NombreRazon", fabricante::RAZON_SOCIAL);
+    push_text(xml, 8, "sf:NIF", fabricante::NIF);
+    push_text(
+        xml,
+        8,
+        "sf:NombreSistemaInformatico",
+        fabricante::NOMBRE_SISTEMA,
+    );
+    push_text(xml, 8, "sf:IdSistemaInformatico", fabricante::ID_SISTEMA);
+    push_text(xml, 8, "sf:Version", fabricante::VERSION);
     push_text(
         xml,
         8,
         "sf:NumeroInstalacion",
         &format!("LOCAL-{}", invoice.company_tax_id),
     );
-    push_text(xml, 8, "sf:TipoUsoPosibleSoloVerifactu", "N");
+    // Solo VERI*FACTU: la app no firma registros (RD 1007/2023 art. 16.3), así que no puede
+    // funcionar como «NO VERI*FACTU», que exige firma electrónica.
+    push_text(xml, 8, "sf:TipoUsoPosibleSoloVerifactu", "S");
+    // La app admite varias empresas (obligados tributarios) con facturación independiente.
     push_text(xml, 8, "sf:TipoUsoPosibleMultiOT", "S");
-    push_text(xml, 8, "sf:IndicadorMultiplesOT", "S");
+    // Sale de las empresas que hay en la base; el usuario no lo elige («Diseño de registro»).
+    let multiple_ot = if invoice.multiple_ot { "S" } else { "N" };
+    push_text(xml, 8, "sf:IndicadorMultiplesOT", multiple_ot);
     xml.push_str("      </sf:SistemaInformatico>\n");
 }
 
@@ -605,8 +676,42 @@ pub(crate) fn aeat_date(value: &str) -> Result<String, String> {
     ))
 }
 
-pub(crate) fn format_invoice_number(series: &str, number: i64) -> String {
-    format!("{}-{}", series, number)
+/// `NumSerieFactura` guardado al emitir; nunca se recompone a partir de serie y número.
+pub(crate) fn invoice_num_serie(invoice: &InvoicePdfData) -> Result<&str, String> {
+    invoice
+        .num_serie
+        .as_deref()
+        .ok_or_else(|| "VERI*FACTU requires an issued invoice number".to_string())
+}
+
+/// `FechaHoraHusoGenRegistro` del alta, guardado en `fiscal_records` al emitir.
+fn record_generated_at(invoice: &InvoicePdfData) -> Result<&str, String> {
+    invoice
+        .record_generated_at
+        .as_deref()
+        .ok_or_else(|| "VERI*FACTU requires the Alta record generation time".to_string())
+}
+
+/// `FechaHoraHusoGenRegistro` = ahora, con el huso horario del sistema (`2024-01-01T19:20:30+01:00`).
+pub fn generated_at_now() -> String {
+    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+/// El registro nuevo no puede ser anterior al último de la cadena. También exige que el texto no
+/// ordene antes (la cabeza de la cadena se elige ordenando `generated_at`): en el cambio de hora
+/// de octubre pide esperar en lugar de encadenar mal.
+pub fn check_generated_at_after(previous: Option<&str>, generated_at: &str) -> Result<(), String> {
+    let current = DateTime::parse_from_rfc3339(generated_at)
+        .map_err(|err| format!("invalid FechaHoraHusoGenRegistro: {err}"))?;
+    let Some(previous) = previous else {
+        return Ok(());
+    };
+    let previous_instant = DateTime::parse_from_rfc3339(previous)
+        .map_err(|err| format!("invalid previous FechaHoraHusoGenRegistro: {err}"))?;
+    if current < previous_instant || generated_at < previous {
+        return Err(format!("clock_before_previous_record:{previous}"));
+    }
+    Ok(())
 }
 
 /// Importe AEAT con 2 decimales desde céntimos.
@@ -671,6 +776,7 @@ mod tests {
             company_tax_id: "B00000000".to_string(),
             customer_display_name: "Cliente <Uno>".to_string(),
             customer_tax_id: "00000000T".to_string(),
+            customer_country_code: "ES".to_string(),
             fiscal_year: 2026,
             series: "A".to_string(),
             number: Some(7),
@@ -684,6 +790,8 @@ mod tests {
             total_cents: 12_100,
             fiscal_hash: Some("a".repeat(64)),
             issued_at: Some("2026-05-28T12:00:00Z".to_string()),
+            num_serie: Some("A-7".to_string()),
+            record_generated_at: Some("2026-05-28T12:00:00Z".to_string()),
             lines: vec![InvoicePdfLine {
                 description: "Servicio & soporte".to_string(),
                 quantity: 1,
@@ -703,6 +811,7 @@ mod tests {
         let mut invoice = invoice();
         invoice.id = "i2".to_string();
         invoice.number = Some(8);
+        invoice.num_serie = Some("A-8".to_string());
         invoice.kind = "Rectifying".to_string();
         invoice.rectifies_invoice_id = Some("i1".to_string());
         invoice.rectification_reason_code = Some("R4".to_string());
@@ -725,9 +834,11 @@ mod tests {
             company_tax_id: "B00000000".to_string(),
             series: "A".to_string(),
             number: 7,
+            num_serie: "A-7".to_string(),
             issued_at: "2026-05-28T12:00:00Z".to_string(),
             taxable_base_cents: 10_000,
             tax_cents: 2_100,
+            surcharge_cents: 0,
         });
         invoice
     }
@@ -737,6 +848,7 @@ mod tests {
             company_tax_id: "B00000000".to_string(),
             series: "A".to_string(),
             number: 7,
+            num_serie: "A-7".to_string(),
             issued_at: "2026-05-28T12:00:00Z".to_string(),
             fiscal_hash: "a".repeat(64),
         }
@@ -903,6 +1015,7 @@ mod tests {
             company_tax_id: "B00000000".to_string(),
             series: "A".to_string(),
             number: 6,
+            num_serie: "A-6".to_string(),
             issued_at: "2026-05-27T09:00:00Z".to_string(),
             fiscal_hash: "b".repeat(64),
         };
@@ -948,10 +1061,117 @@ mod tests {
     fn rejects_unissued_invoice() {
         let mut invoice = invoice();
         invoice.number = None;
+        invoice.num_serie = None;
 
         let error = build_verifactu_xml_draft(&invoice, None).expect_err("must reject draft");
 
         assert!(error.contains("issued invoice number"));
+    }
+
+    #[test]
+    fn registro_alta_uses_generation_time_not_issue_time() {
+        let mut invoice = invoice();
+        invoice.record_generated_at = Some("2026-05-28T14:00:07+02:00".to_string());
+        let xml = build_verifactu_xml_draft(&invoice, None).expect("xml");
+
+        assert!(xml.contains(
+            "<sf:FechaHoraHusoGenRegistro>2026-05-28T14:00:07+02:00</sf:FechaHoraHusoGenRegistro>"
+        ));
+        assert!(xml.contains("<sf:FechaExpedicionFactura>28-05-2026</sf:FechaExpedicionFactura>"));
+        assert_ne!(
+            calculate_invoice_registro_alta_hash(&invoice, None).expect("hash"),
+            calculate_invoice_registro_alta_hash(&self::invoice(), None).expect("hash")
+        );
+    }
+
+    #[test]
+    fn generation_time_has_offset_and_never_goes_back() {
+        let now = generated_at_now();
+        assert!(DateTime::parse_from_rfc3339(&now).is_ok());
+        assert!(!now.ends_with('Z'), "huso explícito: {now}");
+
+        assert!(check_generated_at_after(None, "2026-05-28T12:00:00+02:00").is_ok());
+        assert!(check_generated_at_after(
+            Some("2026-05-28T10:00:00Z"),
+            "2026-05-28T12:00:01+02:00"
+        )
+        .is_ok());
+        let error = check_generated_at_after(
+            Some("2026-05-28T12:00:00+02:00"),
+            "2026-05-28T11:59:59+02:00",
+        )
+        .expect_err("earlier than previous");
+        assert!(error.starts_with("clock_before_previous_record:"));
+        // Mismo instante pero ordenaría antes que la cabeza de la cadena: se rechaza.
+        assert!(check_generated_at_after(
+            Some("2026-10-25T02:30:00+02:00"),
+            "2026-10-25T02:10:00+01:00"
+        )
+        .is_err());
+    }
+
+    fn simplified_invoice() -> InvoicePdfData {
+        let mut invoice = invoice();
+        invoice.kind = "Simplified".to_string();
+        invoice
+    }
+
+    /// Cliente francés con NIF-IVA (ficticio).
+    fn foreign_invoice() -> InvoicePdfData {
+        let mut invoice = invoice();
+        invoice.customer_country_code = "FR".to_string();
+        invoice.customer_id_type = Some("02".to_string());
+        invoice.customer_tax_id = "FR12345678901".to_string();
+        invoice
+    }
+
+    #[test]
+    fn n2_recipient_and_system_blocks() {
+        let simplified = build_verifactu_xml_draft(&simplified_invoice(), None).expect("F2");
+        assert!(simplified.contains("<sf:TipoFactura>F2</sf:TipoFactura>"));
+        assert!(!simplified.contains("Destinatarios"));
+
+        let foreign = build_verifactu_xml_draft(&foreign_invoice(), None).expect("foreign");
+        assert!(foreign.contains(
+            "          <sf:IDOtro>\n            <sf:CodigoPais>FR</sf:CodigoPais>\n            <sf:IDType>02</sf:IDType>\n            <sf:ID>FR12345678901</sf:ID>\n          </sf:IDOtro>\n"
+        ));
+        assert!(!foreign.contains("<sf:NIF>FR12345678901</sf:NIF>"));
+
+        let mut legacy = foreign_invoice();
+        legacy.customer_id_type = None;
+        assert_eq!(
+            build_verifactu_xml_draft(&legacy, None).expect_err("sin tipo"),
+            "foreign_customer_id_type_required"
+        );
+
+        let mut multi = invoice();
+        multi.multiple_ot = true;
+        let xml = build_verifactu_xml_draft(&multi, None).expect("multi");
+        assert!(xml.contains("<sf:IndicadorMultiplesOT>S</sf:IndicadorMultiplesOT>"));
+        assert!(xml.contains("<sf:NIF>B98945173</sf:NIF>"));
+        assert!(xml.contains("<sf:TipoUsoPosibleSoloVerifactu>S</sf:TipoUsoPosibleSoloVerifactu>"));
+        let anulacion =
+            build_verifactu_anulacion_xml_draft(&multi, &previous_link(), "2026-05-28T12:05:00Z")
+                .expect("anulacion");
+        assert!(anulacion.contains("<sf:IndicadorMultiplesOT>S</sf:IndicadorMultiplesOT>"));
+    }
+
+    /// F2 y cliente extranjero contra el XSD (F1, rectificativa y anulación: tests de abajo).
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn simplified_and_foreign_xml_pass_local_xsd_contract() {
+        let assets = dev_verifactu_xsd_assets().expect("dev xsd assets");
+        for (name, source) in [("f2", simplified_invoice()), ("idotro", foreign_invoice())] {
+            let target = std::env::temp_dir().join(format!(
+                "cumplefactura-n2-{name}-{}.xml",
+                uuid::Uuid::new_v4()
+            ));
+            let xml = build_verifactu_xml_draft(&source, None).expect("xml");
+            std::fs::write(&target, xml).expect("write");
+            let result = validate_verifactu_xml_file(&target, &assets);
+            let _ = std::fs::remove_file(&target);
+            result.unwrap_or_else(|err| panic!("{name}: {err}"));
+        }
     }
 
     #[cfg(target_os = "windows")]
@@ -1033,6 +1253,139 @@ mod tests {
         .expect("validated rectifying export");
 
         assert!(target.exists());
+        let _ = std::fs::remove_file(&target);
+    }
+
+    /// N3: una línea por calificación (L9/L10) y otra S1 con recargo de equivalencia.
+    fn breakdown_invoice() -> InvoicePdfData {
+        let mut invoice = invoice();
+        let zero_rate = [
+            VatTreatment::S2,
+            VatTreatment::E1,
+            VatTreatment::E2,
+            VatTreatment::E3,
+            VatTreatment::E4,
+            VatTreatment::E5,
+            VatTreatment::E6,
+            VatTreatment::N1,
+            VatTreatment::N2,
+        ];
+        let mut lines = vec![
+            InvoicePdfLine {
+                description: "General".to_string(),
+                quantity: 1,
+                unit_price_cents: 10_000,
+                taxable_base_cents: 10_000,
+                tax_rate_basis_points: 2_100,
+                tax_cents: 2_100,
+                ..Default::default()
+            },
+            InvoicePdfLine {
+                description: "Minorista con recargo".to_string(),
+                quantity: 1,
+                unit_price_cents: 10_000,
+                taxable_base_cents: 10_000,
+                tax_rate_basis_points: 2_100,
+                tax_cents: 2_100,
+                surcharge_rate_basis_points: 520,
+                surcharge_cents: 520,
+                ..Default::default()
+            },
+        ];
+        lines.extend(zero_rate.iter().map(|&treatment| InvoicePdfLine {
+            description: treatment.code().to_string(),
+            quantity: 1,
+            unit_price_cents: 1_000,
+            taxable_base_cents: 1_000,
+            vat_treatment: treatment,
+            ..Default::default()
+        }));
+        invoice.lines = lines;
+        invoice.taxable_base_cents = 29_000;
+        invoice.tax_cents = 4_720;
+        invoice.total_cents = 33_720;
+        invoice
+    }
+
+    #[test]
+    fn breakdown_groups_by_treatment_rate_and_surcharge() {
+        let xml = build_verifactu_xml_draft(&breakdown_invoice(), None).expect("xml");
+        assert_eq!(xml.matches("<sf:DetalleDesglose>").count(), 11);
+        assert!(xml.contains(
+            "          <sf:TipoRecargoEquivalencia>5.20</sf:TipoRecargoEquivalencia>\n          <sf:CuotaRecargoEquivalencia>5.20</sf:CuotaRecargoEquivalencia>\n"
+        ));
+        assert!(xml.contains(
+            "          <sf:CalificacionOperacion>S2</sf:CalificacionOperacion>\n          <sf:TipoImpositivo>0.00</sf:TipoImpositivo>\n          <sf:BaseImponibleOimporteNoSujeto>10.00</sf:BaseImponibleOimporteNoSujeto>\n          <sf:CuotaRepercutida>0.00</sf:CuotaRepercutida>\n"
+        ));
+        // Exentas y no sujetas: solo la base, sin tipo ni cuota.
+        assert!(xml.contains(
+            "          <sf:OperacionExenta>E5</sf:OperacionExenta>\n          <sf:BaseImponibleOimporteNoSujeto>10.00</sf:BaseImponibleOimporteNoSujeto>\n        </sf:DetalleDesglose>\n"
+        ));
+        assert!(xml.contains(
+            "          <sf:CalificacionOperacion>N2</sf:CalificacionOperacion>\n          <sf:BaseImponibleOimporteNoSujeto>10.00</sf:BaseImponibleOimporteNoSujeto>\n        </sf:DetalleDesglose>\n"
+        ));
+        assert!(xml.contains("<sf:CuotaTotal>47.20</sf:CuotaTotal>"));
+    }
+
+    #[test]
+    fn substitutive_rectification_splits_vat_and_surcharge() {
+        let mut invoice = rectifying_invoice();
+        invoice.rectification_method = Some("S".to_string());
+        let source = invoice.rectified_invoice.as_mut().expect("source");
+        source.tax_cents = 2_620;
+        source.surcharge_cents = 520;
+        let xml = build_verifactu_xml_draft(&invoice, Some(&previous_link())).expect("xml");
+        assert!(xml.contains(
+            "        <sf:CuotaRectificada>21.00</sf:CuotaRectificada>
+        <sf:CuotaRecargoRectificado>5.20</sf:CuotaRecargoRectificado>
+"
+        ));
+    }
+
+    #[test]
+    fn breakdown_over_twelve_groups_is_an_error() {
+        let mut invoice = invoice();
+        invoice.lines = (0..13)
+            .map(|i| InvoicePdfLine {
+                description: format!("L{i}"),
+                taxable_base_cents: 100,
+                tax_rate_basis_points: i,
+                ..Default::default()
+            })
+            .collect();
+        let err = build_verifactu_xml_draft(&invoice, None).expect_err("13 grupos");
+        assert_eq!(err, "desglose_too_many_groups:13");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn every_treatment_and_surcharge_pass_local_xsd_contract() {
+        let target = std::env::temp_dir().join(format!(
+            "cumplefactura-verifactu-desglose-{}.xml",
+            uuid::Uuid::new_v4()
+        ));
+        let assets = dev_verifactu_xsd_assets().expect("dev xsd assets");
+        write_verifactu_xml_draft_validated(
+            target.to_str().expect("temp path"),
+            &breakdown_invoice(),
+            None,
+            &assets,
+        )
+        .expect("XSD verde para S1, S2, E1–E6, N1, N2 y recargo");
+        let _ = std::fs::remove_file(&target);
+
+        let mut substitutive = rectifying_invoice();
+        substitutive.rectification_method = Some("S".to_string());
+        let source = substitutive.rectified_invoice.as_mut().expect("source");
+        source.tax_cents = 2_620;
+        source.surcharge_cents = 520;
+        write_verifactu_xml_draft_validated(
+            target.to_str().expect("temp path"),
+            &substitutive,
+            Some(&previous_link()),
+            &assets,
+        )
+        .expect("XSD verde con CuotaRecargoRectificado");
         let _ = std::fs::remove_file(&target);
     }
 }

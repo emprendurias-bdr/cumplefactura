@@ -1,6 +1,7 @@
 //! Empresa emisora y series de numeración (resolución de código / preview).
 
 use super::require;
+use super::tax_id::validate_spanish_tax_id;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -79,6 +80,8 @@ impl CompanyInput {
     pub fn validate(&self) -> Result<(), String> {
         require("legal_name", &self.legal_name)?;
         require("tax_id", &self.tax_id)?;
+        // El emisor (obligado tributario) siempre se identifica con NIF español en VERI*FACTU.
+        validate_spanish_tax_id(&self.tax_id)?;
         require("address", &self.address)?;
         require("postal_code", &self.postal_code)?;
         require("municipality", &self.municipality)?;
@@ -93,6 +96,8 @@ impl CompanyUpdateInput {
         require("id", &self.id)?;
         require("legal_name", &self.legal_name)?;
         require("tax_id", &self.tax_id)?;
+        // El emisor (obligado tributario) siempre se identifica con NIF español en VERI*FACTU.
+        validate_spanish_tax_id(&self.tax_id)?;
         require("address", &self.address)?;
         require("postal_code", &self.postal_code)?;
         require("municipality", &self.municipality)?;
@@ -188,6 +193,11 @@ pub fn resolve_series(series_code: &str, fiscal_year: i32, include_year: bool) -
     }
 }
 
+/// Formato de una serie sin configuración guardada: `A-7` (el histórico del XML).
+pub const DEFAULT_NUMBER_SEPARATOR: &str = "-";
+pub const DEFAULT_NUMBER_PADDING: i32 = 1;
+
+/// Único constructor de `NumSerieFactura`: vista previa de series, XML, huella, QR y PDF.
 pub fn format_invoice_number(
     resolved_series: &str,
     separator: &str,

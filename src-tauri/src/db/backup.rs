@@ -138,10 +138,13 @@ mod tests {
     }
 
     fn add_company(conn: &Connection, name: &str) {
+        // NIF ficticio distinto por nombre, con su letra de control.
+        let n = name.len() * 7 + name.as_bytes()[0] as usize;
+        let letter = b"TRWAGMYFPDXBNJZSQVHLCKE"[n % 23] as char;
         let company =
             crate::domain::company::Company::from_input(crate::domain::company::CompanyInput {
                 legal_name: name.to_string(),
-                tax_id: format!("B{:08}", name.len() * 7 + name.as_bytes()[0] as usize),
+                tax_id: format!("{n:08}{letter}"),
                 address: "Calle 1".to_string(),
                 postal_code: "28001".to_string(),
                 municipality: "Madrid".to_string(),

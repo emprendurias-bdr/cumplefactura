@@ -22,6 +22,8 @@ use crate::services::verifactu::{aeat_date, format_invoice_number, money};
 use fiscal_contract::endpoints::EndpointName;
 use qrcode::{EcLevel, QrCode};
 
+// DocQR v0.5.0 apdo. 5.1 (sistema que emite facturas verificables). La app solo es VERI*FACTU,
+// así que nunca usa `ValidarQRNoVerifactu` (apdo. 5.2).
 const AEAT_QR_PRODUCTION: &str = "https://www2.agenciatributaria.gob.es/wlpl/TIKE-CONT/ValidarQR";
 const AEAT_QR_TEST: &str = "https://prewww2.aeat.es/wlpl/TIKE-CONT/ValidarQR";
 
@@ -84,11 +86,23 @@ pub fn verifactu_qr_url(invoice: &InvoicePdfData, env: QrEnvironment) -> Result<
         .issued_at
         .as_deref()
         .ok_or_else(|| "QR requires issued_at".to_string())?;
+    let numserie = format_invoice_number(&invoice.series, number);
+    // DocQR v0.5.0 apdos. 4 y 6: numserie de 60 caracteres ASCII 32-126 como máximo
+    // (si no, la AEAT responde 2002 o 2003).
+    if numserie.len() > 60 || !numserie.bytes().all(|b| (32..=126).contains(&b)) {
+        return Err(format!(
+            "QR numserie must be at most 60 ASCII 32-126 characters: {numserie}"
+        ));
+    }
+    // DocQR v0.5.0 apdo. 6: importe con 12 dígitos enteros como máximo (si no, 2006).
+    if invoice.total_cents.unsigned_abs() >= 100_000_000_000_000 {
+        return Err("QR importe exceeds 12 integer digits".to_string());
+    }
     Ok(format!(
         "{}?nif={}&numserie={}&fecha={}&importe={}",
         env.base_url(),
         percent_encode(invoice.company_tax_id.trim()),
-        percent_encode(&format_invoice_number(&invoice.series, number)),
+        percent_encode(&numserie),
         percent_encode(&aeat_date(issued_at)?),
         percent_encode(&money(invoice.total_cents)),
     ))
@@ -105,7 +119,8 @@ pub fn qr_matrix(data: &str) -> Result<Vec<Vec<bool>>, String> {
         .collect())
 }
 
-/// Codificación de componente URL (RFC 3986): solo quedan sin escapar los no reservados.
+/// Codificación de componente URL (RFC 3986) sobre UTF-8 (DocQR v0.5.0 apdo. 4): solo quedan
+/// sin escapar los no reservados.
 fn percent_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -248,14 +263,14 @@ pub(crate) mod tests {
     fn url_encodes_special_characters_and_keeps_param_order() {
         let mut invoice = issued_invoice();
         invoice.company_tax_id = " B12345678 ".to_string();
-        invoice.series = "F/2026 #1+?=%ñ".to_string();
+        invoice.series = "F/2026 #1+?=%".to_string();
         invoice.number = Some(12);
         let url = verifactu_qr_url(&invoice, QrEnvironment::Test).expect("url");
-        // Orden 21.2.b: solo NIF, serie y número, fecha e importe, en ese orden.
+        // Orden 21.2.b y DocQR apdo. 6: solo NIF, serie y número, fecha e importe, en ese orden.
         assert_eq!(
             url,
             "https://prewww2.aeat.es/wlpl/TIKE-CONT/ValidarQR?nif=B12345678\
-             &numserie=F%2F2026%20%231%2B%3F%3D%25%C3%B1-12&fecha=01-09-2026&importe=241.40"
+             &numserie=F%2F2026%20%231%2B%3F%3D%25-12&fecha=01-09-2026&importe=241.40"
         );
         // Ningún carácter reservado queda sin escapar dentro de un valor.
         assert_eq!(url.matches('&').count(), 3);
@@ -266,11 +281,43 @@ pub(crate) mod tests {
             params,
             vec![
                 ("nif".into(), "B12345678".into()),
-                ("numserie".into(), "F/2026 #1+?=%ñ-12".into()),
+                ("numserie".into(), "F/2026 #1+?=%-12".into()),
                 ("fecha".into(), "01-09-2026".into()),
                 ("importe".into(), "241.40".into()),
             ]
         );
+    }
+
+    #[test]
+    fn url_matches_the_docqr_encoding_example() {
+        // DocQR v0.5.0 apdo. 4: numserie «12345678&G33» va como «12345678%26G33».
+        let mut invoice = issued_invoice();
+        invoice.series = "12345678&G".to_string();
+        invoice.number = Some(33);
+        let url = verifactu_qr_url(&invoice, QrEnvironment::Test).expect("url");
+        assert!(url.contains("&numserie=12345678%26G-33&"), "{url}");
+    }
+
+    #[test]
+    fn url_rejects_values_the_aeat_rejects() {
+        // DocQR v0.5.0 apdos. 4 y 6: numserie ≤ 60 caracteres ASCII 32-126.
+        let mut invoice = issued_invoice();
+        invoice.series = "Fñ".to_string();
+        assert!(verifactu_qr_url(&invoice, QrEnvironment::Test).is_err());
+        invoice.series = "S".repeat(57); // «S…S-7»: 59 caracteres.
+        assert!(verifactu_qr_url(&invoice, QrEnvironment::Test).is_ok());
+        invoice.series = "S".repeat(58); // 60 caracteres: el máximo.
+        assert!(verifactu_qr_url(&invoice, QrEnvironment::Test).is_ok());
+        invoice.series = "S".repeat(59); // 61.
+        assert!(verifactu_qr_url(&invoice, QrEnvironment::Test).is_err());
+        // DocQR v0.5.0 apdo. 6: importe con 12 dígitos enteros como máximo.
+        let mut invoice = issued_invoice();
+        invoice.total_cents = 99_999_999_999_999;
+        assert!(verifactu_qr_url(&invoice, QrEnvironment::Test)
+            .unwrap()
+            .ends_with("&importe=999999999999.99"));
+        invoice.total_cents = -100_000_000_000_000;
+        assert!(verifactu_qr_url(&invoice, QrEnvironment::Test).is_err());
     }
 
     #[test]

@@ -24,7 +24,6 @@ use super::*;
 use crate::domain::invoice::{
     build_lines, calculate_totals, InvoiceDraftInput, InvoiceKind, InvoiceLineInput, InvoiceTotals,
 };
-use crate::domain::tax::TerritoryFlag;
 use chrono::{Datelike, Local, NaiveDate, Utc};
 use serde_json::json;
 
@@ -481,7 +480,7 @@ pub fn commercial_documents_to_invoice_draft(
         series: default_invoice_series(&tx, &first.company_id, fiscal_year)?,
         number: None,
         kind: InvoiceKind::Complete,
-        territory_flags: default_territory_flags(&tx)?,
+        territory_flags: get_app_settings(&tx)?.default_territory_flags,
         lines,
         rectifies_invoice_id: None,
         rectification_reason_code: None,
@@ -998,15 +997,6 @@ fn default_invoice_series(
         |row| row.get(0),
     )
     .map_err(db_error)
-}
-
-fn default_territory_flags(conn: &Connection) -> Result<Vec<TerritoryFlag>, String> {
-    get_app_settings(conn)?
-        .default_territory_flags
-        .into_iter()
-        .map(|flag| serde_json::from_value(serde_json::Value::String(flag)))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| format!("settings json error: {err}"))
 }
 
 fn validate_kind(kind: &str) -> Result<(), String> {

@@ -429,10 +429,7 @@ pub fn generate_due_recurring(
     conn: &mut Connection,
     today: NaiveDate,
 ) -> Result<RecurringGenerateResult, String> {
-    let flags: Vec<TerritoryFlag> =
-        serde_json::to_value(get_app_settings(conn)?.default_territory_flags)
-            .and_then(serde_json::from_value)
-            .map_err(|err| format!("settings json error: {err}"))?;
+    let flags = get_app_settings(conn)?.default_territory_flags;
     let mut result = RecurringGenerateResult::default();
     for item in list_recurring(conn, None)?.into_iter().filter(|t| t.active) {
         let end = item

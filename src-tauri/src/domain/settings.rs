@@ -17,13 +17,14 @@
 //! `verifactu_endpoint_name` solo aporta el tipo de certificado (persona o sello): el puerto
 //! real lo da `effective_endpoint`, así que en pruebas nunca se usa uno de producción.
 
+use crate::domain::tax::TerritoryFlag;
 use fiscal_contract::endpoints::{EndpointName, DEFAULT_ENDPOINT};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub export_dir: Option<String>,
-    pub default_territory_flags: Vec<String>,
+    pub default_territory_flags: Vec<TerritoryFlag>,
     pub onboarding_completed: bool,
     /// Puerto SOAP de la AEAT al que envía el sidecar. Por defecto, pruebas.
     #[serde(default = "default_endpoint_name")]
@@ -46,7 +47,7 @@ pub struct AppSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettingsInput {
     pub export_dir: Option<String>,
-    pub default_territory_flags: Vec<String>,
+    pub default_territory_flags: Vec<TerritoryFlag>,
     pub onboarding_completed: bool,
     #[serde(default = "default_endpoint_name")]
     pub verifactu_endpoint_name: String,
@@ -88,20 +89,6 @@ impl AppSettingsInput {
         }
         if self.default_territory_flags.is_empty() {
             return Err("default_territory_flags requires at least one flag".to_string());
-        }
-        for flag in &self.default_territory_flags {
-            if !matches!(
-                flag.as_str(),
-                "CommonTerritory"
-                    | "VeriFactu"
-                    | "Sii"
-                    | "TicketBaiBizkaia"
-                    | "TicketBaiAraba"
-                    | "TicketBaiGipuzkoa"
-                    | "NavarraHtn"
-            ) {
-                return Err(format!("unsupported territory flag: {flag}"));
-            }
         }
         if EndpointName::parse(&self.verifactu_endpoint_name).is_none() {
             return Err(format!(
@@ -164,8 +151,8 @@ impl AppSettings {
     }
 }
 
-pub fn default_flags() -> Vec<String> {
-    vec!["CommonTerritory".to_string(), "VeriFactu".to_string()]
+pub fn default_flags() -> Vec<TerritoryFlag> {
+    vec![TerritoryFlag::CommonTerritory, TerritoryFlag::VeriFactu]
 }
 
 pub fn default_qr_environment() -> String {

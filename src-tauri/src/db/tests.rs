@@ -14,6 +14,21 @@ fn memory_conn() -> Connection {
     super::test_conn()
 }
 
+/// Ajustes por defecto con el onboarding hecho; cada test cambia solo lo que prueba.
+pub(crate) fn settings_input() -> AppSettingsInput {
+    AppSettingsInput {
+        export_dir: None,
+        default_territory_flags: crate::domain::settings::default_flags(),
+        onboarding_completed: true,
+        verifactu_endpoint_name: crate::domain::settings::default_endpoint_name(),
+        certificate_password_mode: "session".to_string(),
+        qr_environment: "test".to_string(),
+        aeat_sending_enabled: false,
+        verifactu_environment: "test".to_string(),
+        production_confirmed: false,
+    }
+}
+
 pub(crate) fn company() -> Company {
     Company::from_input(CompanyInput {
         legal_name: "Demo SL".to_string(),
@@ -316,21 +331,17 @@ fn persists_app_settings_for_onboarding() {
     assert_eq!(defaults.verifactu_endpoint_name, "SistemaVerifactuPruebas");
     assert_eq!(
         defaults.default_territory_flags,
-        vec!["CommonTerritory", "VeriFactu"]
+        vec![TerritoryFlag::CommonTerritory, TerritoryFlag::VeriFactu]
     );
 
     let saved = update_app_settings(
         &conn,
         AppSettingsInput {
             export_dir: Some("C:\\CumpleFactura\\Exports".to_string()),
-            default_territory_flags: vec!["CommonTerritory".to_string(), "VeriFactu".to_string()],
-            onboarding_completed: true,
             verifactu_endpoint_name: "SistemaVerifactuSelloPruebas".to_string(),
             certificate_password_mode: "env".to_string(),
             qr_environment: "production".to_string(),
-            aeat_sending_enabled: false,
-            verifactu_environment: "test".to_string(),
-            production_confirmed: false,
+            ..settings_input()
         },
     )
     .expect("save settings");
@@ -394,6 +405,31 @@ fn persists_app_settings_for_onboarding() {
         ..old_input
     };
     assert!(update_app_settings(&conn, invalid_qr).is_err());
+}
+
+/// Ajustes guardados con las banderas como texto se leen como `TerritoryFlag`; una bandera
+/// desconocida en la petición se rechaza al deserializar.
+#[test]
+fn reads_stored_territory_flags_as_enum() {
+    let conn = memory_conn();
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES ('app', ?1, 'x')",
+        params![
+            r#"{"export_dir":null,"default_territory_flags":["CommonTerritory","TicketBaiBizkaia"],"onboarding_completed":true,"updated_at":"x"}"#
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        get_app_settings(&conn).unwrap().default_territory_flags,
+        vec![
+            TerritoryFlag::CommonTerritory,
+            TerritoryFlag::TicketBaiBizkaia
+        ]
+    );
+    assert!(serde_json::from_str::<AppSettingsInput>(
+        r#"{"export_dir":null,"default_territory_flags":["Otro"],"onboarding_completed":true}"#
+    )
+    .is_err());
 }
 
 /// S3: envío real apagado y pruebas por defecto; producción solo con confirmación;
@@ -1142,15 +1178,10 @@ fn transport_errors_are_stored_listed_newest_first_and_allow_retry() {
     update_app_settings(
         &conn,
         AppSettingsInput {
-            export_dir: None,
-            default_territory_flags: vec!["CommonTerritory".to_string()],
-            onboarding_completed: true,
-            verifactu_endpoint_name: "SistemaVerifactuPruebas".to_string(),
-            certificate_password_mode: "session".to_string(),
-            qr_environment: "test".to_string(),
-            aeat_sending_enabled: false,
+            default_territory_flags: vec![TerritoryFlag::CommonTerritory],
             verifactu_environment: "production".to_string(),
             production_confirmed: true,
+            ..settings_input()
         },
     )
     .expect("switch to production environment");

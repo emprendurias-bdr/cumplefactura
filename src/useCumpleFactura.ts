@@ -254,7 +254,7 @@ export function useCumpleFactura() {
       defaultPath: paths.restore || exportDir || appDefaults?.export_dir,
       multiple: false,
       directory: false,
-      filters: [{ name: "SQLite", extensions: ["sqlite", "sqlite3", "db"] }],
+      filters: [{ name: t("dialogo.filtroCopia"), extensions: ["sqlite", "sqlite3", "db"] }],
     });
     if (typeof selected === "string") {
       setPath("restore", selected);
@@ -689,7 +689,7 @@ export function useCumpleFactura() {
   async function pickLogo() {
     const owner = company;
     if (!owner) return;
-    const selected = await openDialog({ title: t("dialogo.logo"), multiple: false, directory: false, filters: [{ name: "Imagen", extensions: ["jpg", "jpeg", "png"] }] });
+    const selected = await openDialog({ title: t("dialogo.logo"), multiple: false, directory: false, filters: [{ name: t("dialogo.filtroImagen"), extensions: ["jpg", "jpeg", "png"] }] });
     if (typeof selected !== "string") return;
     await setLogo(owner.id, selected);
   }
@@ -729,7 +729,7 @@ export function useCumpleFactura() {
         rectification_method: rectificationMethod,
         lines: [
           {
-            description: `Rectificación parcial ${invoiceNumber(source) ?? source.series}`,
+            description: t("rectificativa.lineaParcial", { n: invoiceNumber(source) ?? source.series }),
             quantity: 1,
             unit_price_cents: -1000,
             discount_rate_basis_points: null,

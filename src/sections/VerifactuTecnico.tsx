@@ -49,7 +49,16 @@ export function VerifactuTecnico({ m, vf }: Ctx) {
           <dt>{t("tecnico.comprobacion")}</dt>
           <dd>
             {pre
-              ? `${pre.status} · ${pre.endpoint_name} · certificado ${pre.certificate_loaded ? "cargado" : "no cargado"} (${pre.certificate_source ?? "—"}) · AEAT habilitada ${pre.aeat_calls_enabled ? "sí" : "no"} · producción ${pre.production_enabled ? "sí" : "no"} · llamada externa ${pre.external_call_performed ? "sí" : "no"} · bloqueos: ${pre.blockers.join(", ") || "ninguno"}`
+              ? t("tecnico.comprobacionResumen", {
+                  estado: pre.status,
+                  entorno: pre.endpoint_name,
+                  certificado: t(pre.certificate_loaded ? "tecnico.certCargado" : "tecnico.certNoCargado"),
+                  origen: pre.certificate_source ?? "—",
+                  aeat: t(pre.aeat_calls_enabled ? "comun.si" : "comun.no"),
+                  produccion: t(pre.production_enabled ? "comun.si" : "comun.no"),
+                  externa: t(pre.external_call_performed ? "comun.si" : "comun.no"),
+                  bloqueos: pre.blockers.join(", ") || t("comun.ninguno"),
+                })
               : "—"}
           </dd>
           <dt>{t("tecnico.respuesta")}</dt>

@@ -368,42 +368,14 @@ fn push_issue(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::company::{Company, CompanyInput};
-    use crate::domain::customer::{Customer, CustomerInput, CustomerKind};
+    use crate::db::tests::{company, customer};
+    use crate::domain::company::Company;
     use crate::domain::invoice::{
         Invoice, InvoiceDraftInput, InvoiceIssueInput, InvoiceKind, InvoiceLineInput,
     };
     use crate::domain::tax::TerritoryFlag;
     use crate::services::audit::AuditEvent;
     use rusqlite::{params, Connection};
-
-    fn company() -> Company {
-        Company::from_input(CompanyInput {
-            legal_name: "Demo SL".to_string(),
-            tax_id: "B00000000".to_string(),
-            address: "Calle Demo 1".to_string(),
-            postal_code: "28001".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            default_series: Some("A".to_string()),
-        })
-    }
-
-    fn customer() -> Customer {
-        Customer::from_input(CustomerInput {
-            id: None,
-            display_name: "Cliente Demo".to_string(),
-            tax_id: "00000000T".to_string(),
-            kind: CustomerKind::Business,
-            address: "Calle Cliente 1".to_string(),
-            postal_code: "28002".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            id_type: None,
-        })
-    }
 
     fn issued_invoice(
         company_id: String,

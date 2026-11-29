@@ -130,25 +130,14 @@ fn percent_encode(value: &str) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::db::InvoicePdfLine;
+    use crate::services::pdf::tests::sample_invoice;
     use crate::services::verifactu::build_verifactu_xml_draft;
 
     pub(crate) fn issued_invoice() -> InvoicePdfData {
         InvoicePdfData {
-            id: "i1".to_string(),
-            company_id: "c1".to_string(),
-            company_legal_name: "Demo SL".to_string(),
             company_tax_id: "B12345678".to_string(),
-            customer_display_name: "Cliente".to_string(),
-            customer_tax_id: "00000000T".to_string(),
-            customer_country_code: "ES".to_string(),
-            fiscal_year: 2026,
             series: "A&B".to_string(),
             number: Some(7),
-            kind: "Complete".to_string(),
-            status: "Issued".to_string(),
-            rectifies_invoice_id: None,
-            rectification_reason_code: None,
-            rectification_method: None,
             taxable_base_cents: 20_000,
             tax_cents: 4_200,
             total_cents: 24_140,
@@ -166,8 +155,7 @@ pub(crate) mod tests {
                 tax_cents: 4_200,
                 ..Default::default()
             }],
-            rectified_invoice: None,
-            ..Default::default()
+            ..sample_invoice()
         }
     }
 

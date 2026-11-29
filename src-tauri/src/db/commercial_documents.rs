@@ -1028,8 +1028,8 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::company::{Company, CompanyInput};
-    use crate::domain::customer::{Customer, CustomerInput, CustomerKind};
+    use crate::db::tests::{company, customer};
+    use crate::domain::customer::Customer;
     use crate::domain::invoice::InvoiceIssueInput;
 
     struct Fixture {
@@ -1039,36 +1039,17 @@ mod tests {
         other_customer_id: String,
     }
 
-    fn customer(name: &str, tax_id: &str) -> Customer {
-        Customer::from_input(CustomerInput {
-            id: None,
-            display_name: name.to_string(),
-            tax_id: tax_id.to_string(),
-            kind: CustomerKind::Business,
-            address: "Calle Cliente 1".to_string(),
-            postal_code: "28002".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            id_type: None,
-        })
-    }
-
     fn fixture() -> Fixture {
         let conn = test_conn();
-        let company = Company::from_input(CompanyInput {
-            legal_name: "Demo SL".to_string(),
-            tax_id: "B00000000".to_string(),
-            address: "Calle Demo 1".to_string(),
-            postal_code: "28001".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            default_series: Some("A".to_string()),
-        });
+        let company = company();
         insert_company(&conn, &company).expect("company");
-        let first = customer("Cliente Demo", "00000000T");
-        let other = customer("Otro Cliente", "11111111H");
+        let first = customer();
+        // Otro id (uuid nuevo de `customer()`), otro nombre y NIF.
+        let other = Customer {
+            display_name: "Otro Cliente".to_string(),
+            tax_id: "11111111H".to_string(),
+            ..customer()
+        };
         upsert_customer(&conn, &first).expect("customer");
         upsert_customer(&conn, &other).expect("other customer");
         Fixture {

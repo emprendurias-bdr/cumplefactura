@@ -16,7 +16,7 @@ import { ISSUED_STATUSES } from "../lib/progress";
 import { href } from "../lib/routes";
 import { go } from "../shell/useRoute";
 import { SEARCH_ID } from "../shell/Shell";
-import type { InvoiceSummary } from "../types";
+import { PAGE_SIZE, type InvoiceSummary } from "../types";
 import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
 import { DataTable, type Column } from "../ui/DataTable";
@@ -226,7 +226,7 @@ export function FacturasSection(c: Ctx) {
                   {t("comun.anterior")}
                 </Button>
                 <span className="m bdr-small">{t("comun.pagina", { n: m.pages.invoice + 1 })}</span>
-                <Button size="sm" variant="ghost" disabled={m.invoices.length < 25} onClick={() => void m.changePage("invoice", m.pages.invoice + 1)}>
+                <Button size="sm" variant="ghost" disabled={m.invoices.length < PAGE_SIZE} onClick={() => void m.changePage("invoice", m.pages.invoice + 1)}>
                   {t("comun.siguiente")}
                 </Button>
                 <strong className="m">{formatCents(pageTotal)}</strong>

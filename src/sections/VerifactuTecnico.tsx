@@ -8,6 +8,7 @@ import { t } from "../i18n/es";
 import { ActivityLog } from "../ui/ActivityLog";
 import { Button } from "../ui/Button";
 import { Field, Input } from "../ui/Field";
+import { PAGE_SIZE } from "../types";
 import type { Ctx } from "./ctx";
 
 export function VerifactuTecnico({ m, vf }: Ctx) {
@@ -89,7 +90,7 @@ export function VerifactuTecnico({ m, vf }: Ctx) {
         <div className="cf-row">
           <Button size="sm" variant="ghost" disabled={m.pages.audit === 0} onClick={() => void m.changePage("audit", m.pages.audit - 1)}>{t("comun.anterior")}</Button>
           <span className="m bdr-small">{t("comun.pagina", { n: m.pages.audit + 1 })}</span>
-          <Button size="sm" variant="ghost" disabled={m.audit.length < 25} onClick={() => void m.changePage("audit", m.pages.audit + 1)}>{t("comun.siguiente")}</Button>
+          <Button size="sm" variant="ghost" disabled={m.audit.length < PAGE_SIZE} onClick={() => void m.changePage("audit", m.pages.audit + 1)}>{t("comun.siguiente")}</Button>
         </div>
       </div>
     </details>

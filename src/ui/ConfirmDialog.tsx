@@ -21,7 +21,6 @@ type Props = {
   danger?: boolean;
   acknowledge?: boolean;
   reason?: boolean;
-  loading?: boolean;
   loadingText?: string;
   /** Si devuelve una promesa, el botón queda en «cargando» hasta que termine. */
   onConfirm: (reason: string) => void | Promise<unknown>;
@@ -30,8 +29,7 @@ type Props = {
 
 export function ConfirmDialog(props: Props) {
   const { open, title, consequences, irreversible, verb, danger, acknowledge, reason, loadingText, onConfirm, onCancel } = props;
-  const [busy, setBusy] = useState(false);
-  const loading = props.loading || busy;
+  const [loading, setLoading] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [understood, setUnderstood] = useState(false);
@@ -51,11 +49,11 @@ export function ConfirmDialog(props: Props) {
   const allowed = (!acknowledge || understood) && (!reason || motive.trim().length > 0) && !loading;
   async function confirm() {
     if (!allowed) return;
-    setBusy(true);
+    setLoading(true);
     try {
       await onConfirm(motive.trim());
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   }
 

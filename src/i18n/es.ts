@@ -462,7 +462,6 @@ export const es = {
   "envio.motivoEmitida": "Elige una factura emitida",
   "envio.motivoXml": "Exporta el XML primero",
   "envio.motivoPassword": "Escribe la contraseña",
-  "envio.motivoComprobacion": "Haz la comprobación previa",
   "envio.motivoEspera": "La AEAT pide esperar: el siguiente sale solo a las {h}",
   "envio.motivoAlDia": "No hay registros pendientes",
   "envio.motivoEnCurso": "Enviando…",

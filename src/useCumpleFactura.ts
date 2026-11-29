@@ -843,7 +843,6 @@ export function useCumpleFactura() {
     fiscalRecords,
     progressRecords,
     fiscalChain,
-    setFiscalChain,
     filters,
     pages,
     seriesConfigs,

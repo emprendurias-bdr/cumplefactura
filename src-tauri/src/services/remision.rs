@@ -452,8 +452,15 @@ mod tests {
                 hash.clone(),
                 db::latest_audit_hash(&conn).unwrap(),
             );
-            db::insert_issued_invoice(&mut conn, &issued, &hash, previous.as_deref(), &event)
-                .unwrap();
+            db::insert_issued_invoice_from_draft(
+                &mut conn,
+                &issued,
+                &hash,
+                previous.as_deref(),
+                &event,
+                None,
+            )
+            .unwrap();
             previous = Some(hash);
             invoices.push(issued.id);
         }

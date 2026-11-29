@@ -441,8 +441,15 @@ mod tests {
             fiscal_hash.clone(),
             db::latest_audit_hash(conn).expect("audit head"),
         );
-        db::insert_issued_invoice(conn, invoice, &fiscal_hash, previous_hash, &audit_event)
-            .expect("insert issued");
+        db::insert_issued_invoice_from_draft(
+            conn,
+            invoice,
+            &fiscal_hash,
+            previous_hash,
+            &audit_event,
+            None,
+        )
+        .expect("insert issued");
         fiscal_hash
     }
 

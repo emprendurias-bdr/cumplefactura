@@ -12,7 +12,7 @@ use crate::domain::require;
 use crate::services::pdf;
 use crate::services::qr::QrEnvironment;
 use crate::services::verifactu;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 /// Preview del siguiente número (UI); la reserva real ocurre en `invoice_issue`.
 #[derive(Debug, serde::Serialize)]
@@ -80,7 +80,7 @@ pub fn invoice_issue(
     require("actor", &input.actor)?;
     require("issued_at", &input.issued_at)?;
     // N4: el XML de alta se archiva en `<app_data>/registros` al emitir.
-    let app_data = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    let app_data = crate::db::app_data_dir(&app)?;
     db::issue_invoice(
         &mut conn,
         input,

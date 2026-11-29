@@ -1661,3 +1661,35 @@ fn n4_migration_backfills_issued_invoices_only() {
     );
     assert_eq!(row(&draft.id), (None, None, None));
 }
+
+/// La carpeta de datos se resuelve solo en `db::app_data_dir`: si no, `CUMPLEFACTURA_DATA_DIR`
+/// deja de aislar la prueba de escritorio y vuelve a escribir en la base real del usuario.
+#[test]
+fn app_data_dir_is_resolved_only_in_db_mod() {
+    fn visit(dir: &std::path::Path, offenders: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("read src") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                visit(&path, offenders);
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && !path.ends_with("db/mod.rs")
+                && !path.ends_with("db\\mod.rs")
+            {
+                let source = std::fs::read_to_string(&path).expect("read file");
+                // Partido en dos para que este fichero no se detecte a sí mismo.
+                if source.contains(concat!(".app_data", "_dir()")) {
+                    offenders.push(path.display().to_string());
+                }
+            }
+        }
+    }
+    let mut offenders = Vec::new();
+    visit(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut offenders,
+    );
+    assert!(
+        offenders.is_empty(),
+        "usa db::app_data_dir en: {offenders:?}"
+    );
+}

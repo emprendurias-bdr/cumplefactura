@@ -502,7 +502,7 @@ fn archive_anulacion_xml(
         .num_serie
         .as_deref()
         .ok_or_else(|| "issued invoice missing num_serie".to_string())?;
-    let app_data = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    let app_data = crate::db::app_data_dir(app)?;
     let archive = verifactu::archive_xml_path(
         &app_data,
         invoice.fiscal_year,

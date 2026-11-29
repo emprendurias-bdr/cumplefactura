@@ -9,7 +9,7 @@
 //! (`payment_required`), y no se puede borrar el último cobro de una proforma `paid`.
 
 use super::*;
-use chrono::{Local, NaiveDate, Utc};
+use chrono::{Local, Utc};
 
 const METHODS: [&str; 6] = [
     "transferencia",
@@ -78,7 +78,7 @@ pub fn register_payment(conn: &mut Connection, input: PaymentInput) -> Result<Pa
     if !METHODS.contains(&input.method.as_str()) {
         return Err("validation_error:method".to_string());
     }
-    parse_payment_date(&input.paid_at, "paid_at")?;
+    parse_iso_date(&input.paid_at, "paid_at")?;
     let tx = write_tx(conn)?;
     let (entity_type, entity_id, total, paid) = match (&invoice_id, &document_id) {
         (Some(id), _) => {
@@ -242,7 +242,7 @@ pub fn set_invoice_due_date(
 ) -> Result<(), String> {
     let due_date = due_date.map(str::trim).filter(|value| !value.is_empty());
     if let Some(value) = due_date {
-        parse_payment_date(value, "due_date")?;
+        parse_iso_date(value, "due_date")?;
     }
     let tx = write_tx(conn)?;
     let changed = tx
@@ -331,11 +331,6 @@ pub(crate) fn insert_audit_event(conn: &Connection, event: &AuditEvent) -> Resul
     )
     .map(|_| ())
     .map_err(db_error)
-}
-
-fn parse_payment_date(value: &str, field: &str) -> Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
-        .map_err(|_| format!("validation_error:{field}"))
 }
 
 #[cfg(test)]

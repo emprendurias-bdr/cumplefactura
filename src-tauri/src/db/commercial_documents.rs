@@ -24,7 +24,8 @@ use super::*;
 use crate::domain::invoice::{
     build_lines, calculate_totals, InvoiceDraftInput, InvoiceKind, InvoiceLineInput, InvoiceTotals,
 };
-use chrono::{Datelike, Local, NaiveDate, Utc};
+use crate::services::pdf::spanish_date;
+use chrono::{Datelike, Local, Utc};
 use serde_json::json;
 
 /// Mismos campos que `InvoiceLineInput` (la conversión los copia tal cual) + `position`.
@@ -162,7 +163,7 @@ pub fn get_commercial_document(conn: &Connection, id: &str) -> Result<Commercial
     let header = conn
         .query_row(
             &format!("{SELECT_DOC} WHERE id = ?2"),
-            params![today(), id],
+            params![today_iso(), id],
             summary_from_row,
         )
         .optional()
@@ -214,7 +215,7 @@ pub fn list_commercial_documents(
     );
     let status = clean_optional(filters.status);
     let customer_id = clean_optional(filters.customer_id);
-    let today = today();
+    let today = today_iso();
     let total = conn
         .query_row(
             &format!("SELECT COUNT(*) FROM ({filtered})"),
@@ -373,7 +374,7 @@ pub fn derive_commercial_document(
         customer_id: source.header.customer_id.clone(),
         kind: target_kind.to_string(),
         series_code: None,
-        issue_date: today(),
+        issue_date: today_iso(),
         valid_until: None,
         delivery_date: None,
         show_prices: true,
@@ -736,7 +737,7 @@ fn save_draft_tx(
             return Err(format!("validation_error:{field}"));
         }
     }
-    let issue_date = parse_date("issue_date", &input.issue_date)?;
+    let issue_date = parse_iso_date(&input.issue_date, "issue_date")?;
     let valid_until = clean_optional(input.valid_until);
     let delivery_date = clean_optional(input.delivery_date);
     let is_note = input.kind == "delivery_note";
@@ -747,10 +748,10 @@ fn save_draft_tx(
         return Err("validation_error:delivery_date".to_string());
     }
     if let Some(value) = &valid_until {
-        parse_date("valid_until", value)?;
+        parse_iso_date(value, "valid_until")?;
     }
     if let Some(value) = &delivery_date {
-        parse_date("delivery_date", value)?;
+        parse_iso_date(value, "delivery_date")?;
     }
     let series_code = match clean_optional(input.series_code) {
         Some(code) => code,
@@ -1018,21 +1019,6 @@ fn default_series(kind: &str) -> &'static str {
 /// Fecha de la operación del albarán (entrega o, si falta, la del documento).
 fn operation_date(doc: &CommercialDocumentSummary) -> &str {
     doc.delivery_date.as_deref().unwrap_or(&doc.issue_date)
-}
-
-fn parse_date(field: &str, value: &str) -> Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
-        .map_err(|_| format!("validation_error:{field}"))
-}
-
-fn spanish_date(iso: &str) -> String {
-    NaiveDate::parse_from_str(iso, "%Y-%m-%d")
-        .map(|date| date.format("%d/%m/%Y").to_string())
-        .unwrap_or_else(|_| iso.to_string())
-}
-
-fn today() -> String {
-    Local::now().date_naive().format("%Y-%m-%d").to_string()
 }
 
 fn default_true() -> bool {

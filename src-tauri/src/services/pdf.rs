@@ -865,7 +865,7 @@ fn optional_rate(basis_points: i64) -> String {
 }
 
 /// ISO o RFC 3339 → `dd/mm/aaaa`; si no se entiende, tal cual.
-fn spanish_date(value: &str) -> String {
+pub(crate) fn spanish_date(value: &str) -> String {
     chrono::NaiveDate::parse_from_str(value.get(..10).unwrap_or(value), "%Y-%m-%d")
         .map(|date| date.format("%d/%m/%Y").to_string())
         .unwrap_or_else(|_| value.to_string())

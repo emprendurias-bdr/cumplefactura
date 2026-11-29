@@ -91,7 +91,40 @@ pub fn upsert_invoice_series_config(
         ));
     }
     // RD 1619/2012, art. 6.1.a: numeración correlativa dentro de cada serie; con facturas
-    // emitidas el formato del número queda fijo (decisión 11.2).
+    // emitidas el formato del número queda fijo (decisión 11.2). Se compara con el formato
+    // guardado (sin configuración, el de por defecto: decisión 11.3), no con el de la
+    // petición, para que cambiar `include_year` no salte el bloqueo.
+    let (stored_include_year, stored_separator, stored_padding): (bool, String, i32) = conn
+        .query_row(
+            "SELECT include_year, separator, padding FROM invoice_series_configs
+             WHERE company_id = ?1 AND fiscal_year = ?2 AND series_code = ?3 AND active = 1",
+            params![input.company_id, input.fiscal_year, series_code],
+            |row| Ok((row.get::<_, i64>(0)? == 1, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(db_error)?
+        .unwrap_or_else(|| {
+            (
+                false,
+                crate::domain::company::DEFAULT_NUMBER_SEPARATOR.to_string(),
+                crate::domain::company::DEFAULT_NUMBER_PADDING,
+            )
+        });
+    let stored_series = crate::domain::company::resolve_series(
+        &series_code,
+        input.fiscal_year,
+        stored_include_year,
+    );
+    if (stored_include_year != input.include_year
+        || stored_separator != separator
+        || stored_padding != input.padding)
+        && max_invoice_number(conn, &input.company_id, input.fiscal_year, &stored_series)? > 0
+    {
+        return Err(format!(
+            "La serie {stored_series} ya tiene facturas emitidas; para cambiar el formato crea una serie nueva"
+        ));
+    }
+    // La serie de destino también puede tener facturas con su propio formato.
     if max_existing > 0 {
         let (current_separator, current_padding) =
             invoice_number_format(conn, &input.company_id, input.fiscal_year, &resolved_series)?;

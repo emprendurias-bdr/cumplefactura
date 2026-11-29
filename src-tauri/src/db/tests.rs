@@ -617,6 +617,25 @@ fn series_format_is_locked_once_invoices_are_issued() {
     let kept =
         upsert_invoice_series_config(&mut conn, series_input("/", 3, 2)).expect("same format");
     assert_eq!(kept.preview, "AL/002");
+
+    // Activar el año también cambia el formato: se rechaza y no toca la configuración.
+    let error = upsert_invoice_series_config(
+        &mut conn,
+        InvoiceSeriesConfigInput {
+            include_year: true,
+            ..series_input("/", 3, 2)
+        },
+    )
+    .expect_err("include_year change must be rejected");
+    assert_eq!(
+        error,
+        "La serie AL ya tiene facturas emitidas; para cambiar el formato crea una serie nueva"
+    );
+    let config = &list_invoice_series_configs(&conn, &company.id, 2026).expect("configs")[0];
+    assert_eq!(
+        (config.include_year, config.resolved_series.as_str()),
+        (false, "AL")
+    );
 }
 
 #[test]

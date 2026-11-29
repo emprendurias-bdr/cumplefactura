@@ -1,7 +1,7 @@
 /**
- * Ajustes › Fiscalidad: territorio y régimen por defecto de las facturas nuevas, envío a la AEAT
- * (S3: «Envío real» apagado por defecto, tipo de certificado y entorno) y entorno del QR tributario
- * del PDF (F3, `qr_environment`). `FiscalFields` se reutiliza en FirstRun.
+ * Ajustes › Fiscalidad: territorio y régimen por defecto de las facturas nuevas y envío a la AEAT
+ * (S3: «Envío real» apagado por defecto, tipo de certificado y entorno). El QR tributario del PDF
+ * sigue al entorno de envío (D9). `FiscalFields` se reutiliza en FirstRun.
  * El entorno se guarda al elegirlo: pruebas al momento; producción solo tras el ConfirmDialog.
  */
 import { useState } from "react";
@@ -71,17 +71,6 @@ export function AjustesFiscalidad({ m }: Ctx) {
         {m.sendingEnvironment === "production" ? (
           <div className="cf-wide">
             <Callout tone="warn" title={t("envio.produccionTitulo")}>{t("envio.produccion")}</Callout>
-          </div>
-        ) : null}
-        <Field label={t("fiscal.qr")} help={t("fiscal.qrAyuda")}>
-          <Select value={m.qrEnvironment} onChange={(e) => m.setQrEnvironment(e.target.value === "production" ? "production" : "test")}>
-            <option value="test">{t("fiscal.qrPruebas")}</option>
-            <option value="production">{t("fiscal.qrProduccion")}</option>
-          </Select>
-        </Field>
-        {m.qrEnvironment === "production" ? (
-          <div className="cf-wide">
-            <Callout tone="warn" title={t("fiscal.qrProduccionTitulo")}>{t("fiscal.qrProduccionAviso")}</Callout>
           </div>
         ) : null}
         <div className="cf-row cf-end cf-wide">

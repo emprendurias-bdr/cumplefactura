@@ -1128,6 +1128,40 @@ fn transport_errors_are_stored_listed_newest_first_and_allow_retry() {
             .unwrap()
             .expect("wait");
     assert_eq!((submitted_at, seconds), (all[0].submitted_at.clone(), 60));
+
+    // D9: el QR del PDF sigue al envío de la factura aunque luego cambie el entorno.
+    use crate::commands::invoices::pdf_qr_environment;
+    use crate::services::qr::QrEnvironment;
+    // Sin envíos y en pruebas (por defecto), QR de pruebas.
+    assert_eq!(
+        pdf_qr_environment(&conn, "sin-envios").unwrap(),
+        QrEnvironment::Test
+    );
+    // S3: producción es `verifactu_environment`, con confirmación; el endpoint solo da el tipo
+    // de certificado.
+    update_app_settings(
+        &conn,
+        AppSettingsInput {
+            export_dir: None,
+            default_territory_flags: vec!["CommonTerritory".to_string()],
+            onboarding_completed: true,
+            verifactu_endpoint_name: "SistemaVerifactuPruebas".to_string(),
+            certificate_password_mode: "session".to_string(),
+            qr_environment: "test".to_string(),
+            aeat_sending_enabled: false,
+            verifactu_environment: "production".to_string(),
+            production_confirmed: true,
+        },
+    )
+    .expect("switch to production environment");
+    assert_eq!(
+        pdf_qr_environment(&conn, &invoice_id).unwrap(),
+        QrEnvironment::Test
+    );
+    assert_eq!(
+        pdf_qr_environment(&conn, "sin-envios").unwrap(),
+        QrEnvironment::Production
+    );
 }
 
 #[test]

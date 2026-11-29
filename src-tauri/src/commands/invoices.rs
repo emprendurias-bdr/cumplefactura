@@ -144,7 +144,8 @@ pub fn invoice_export_pdf(
     require("target_path", &target_path)?;
     let conn = state.lock()?;
     let invoice = db::invoice_pdf_data(&conn, &invoice_id)?;
-    let qr_environment = QrEnvironment::parse(&db::get_app_settings(&conn)?.qr_environment)?;
+    // D9: el QR sigue al entorno de envío (último envío de la factura o el configurado).
+    let qr_environment = pdf_qr_environment(&conn, &invoice_id)?;
     db::audited_file_export(
         &conn,
         &target_path,
@@ -160,4 +161,23 @@ pub fn invoice_export_pdf(
         },
     )?;
     Ok(target_path)
+}
+
+/// Entorno del QR (D9): el del último envío de la factura, para que un PDF reexportado
+/// apunte a donde está su registro; sin envíos, el puerto SOAP configurado.
+pub(crate) fn pdf_qr_environment(
+    conn: &rusqlite::Connection,
+    invoice_id: &str,
+) -> Result<QrEnvironment, String> {
+    match db::list_verifactu_submissions(conn, Some(invoice_id))?
+        .into_iter()
+        .next()
+    {
+        Some(last) => QrEnvironment::for_endpoint_name(&last.endpoint_name),
+        // S3: `verifactu_endpoint_name` solo da el tipo de certificado; el entorno real es
+        // `effective_endpoint` (pruebas salvo que se haya confirmado producción).
+        None => Ok(QrEnvironment::for_endpoint(
+            db::get_app_settings(conn)?.effective_endpoint(),
+        )),
+    }
 }

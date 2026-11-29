@@ -179,7 +179,6 @@ export function useCumpleFactura() {
   const [defaultTerritoryFlags, setDefaultTerritoryFlags] = useState<string[]>(["CommonTerritory", "VeriFactu"]);
   const [endpointName, setEndpointName] = useState("SistemaVerifactuPruebas");
   const [passwordMode, setPasswordMode] = useState<CertificatePasswordMode>("session");
-  const [qrEnvironment, setQrEnvironment] = useState<"test" | "production">("test");
   const [aeatSendingEnabled, setAeatSendingEnabled] = useState(false);
   const [paths, setPaths] = useState<Record<PathKey, string>>(exportPaths(""));
 
@@ -593,7 +592,6 @@ export function useCumpleFactura() {
       setEndpointName(effectiveEndpoint(settings.verifactu_endpoint_name, "test"));
       setAeatSendingEnabled(settings.aeat_sending_enabled ?? false);
       setPasswordMode(settings.certificate_password_mode ?? "session");
-      setQrEnvironment(settings.qr_environment ?? "test");
       const dir = settings.export_dir || defaults.export_dir;
       setExportDir(dir);
       applyExportDir(dir);
@@ -812,7 +810,6 @@ export function useCumpleFactura() {
     onboarding_completed: complete === true ? onboardingReady : (appSettings?.onboarding_completed ?? false) || onboardingReady,
     verifactu_endpoint_name: endpointName,
     certificate_password_mode: passwordMode,
-    qr_environment: qrEnvironment,
     aeat_sending_enabled: aeatSendingEnabled,
     verifactu_environment: sendingEnvironment,
   });
@@ -890,8 +887,6 @@ export function useCumpleFactura() {
     setEndpointName,
     passwordMode,
     setPasswordMode,
-    qrEnvironment,
-    setQrEnvironment,
     aeatSendingEnabled,
     setAeatSendingEnabled,
     sendingEnvironment,

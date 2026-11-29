@@ -205,6 +205,52 @@ pub fn dev_verifactu_xsd_assets() -> Result<VerifactuXsdAssets, String> {
     )
 }
 
+/// T9a: marca `Incidencia=S` en la Cabecera de un XML ya generado y validado.
+/// - Orden HAC/1177/2024, art. 16.4, párr. 1.º: los mensajes con registros afectados por una
+///   incidencia técnica lo avisan «dentro del campo habilitado a tal efecto» (anexo ap. 4):
+///   `Cabecera/RemisionVoluntaria/Incidencia` (Diseño de registro, hoja 1, fila 7).
+/// - XSD `SuministroInformacion`, `CabeceraType`: `ObligadoEmision`, `Representante?`,
+///   `RemisionVoluntaria?` (`FechaFinVeriFactu?`, `Incidencia?`), `RemisionRequerimiento?`.
+/// - Solo cambia la Cabecera: `RegistroFactura` queda igual byte a byte y la huella no cambia
+///   (especificación de huella, ap. a y b: solo usa campos de `RegistroAlta`/`RegistroAnulacion`).
+///
+/// Idempotente. Espera los prefijos `sfLR:`/`sf:` que usa este módulo.
+pub fn with_incidencia(xml: &str) -> Result<String, String> {
+    const MARK: &str = "<sf:Incidencia>S</sf:Incidencia>";
+    let start = xml
+        .find("<sfLR:Cabecera>")
+        .ok_or("incidencia_cabecera_not_found")?;
+    let end = start
+        + xml[start..]
+            .find("</sfLR:Cabecera>")
+            .ok_or("incidencia_cabecera_not_found")?;
+    let cabecera = &xml[start..end];
+    if cabecera.contains(MARK) {
+        return Ok(xml.to_string());
+    }
+    if cabecera.contains("<sf:Incidencia>N</sf:Incidencia>") {
+        let marked = cabecera.replacen("<sf:Incidencia>N</sf:Incidencia>", MARK, 1);
+        return Ok(format!("{}{marked}{}", &xml[..start], &xml[end..]));
+    }
+    // `Incidencia` es el último hijo de `RemisionVoluntaria`: va justo antes de su cierre.
+    let (at, insert) = match cabecera.find("</sf:RemisionVoluntaria>") {
+        Some(pos) => (start + pos, MARK.to_string()),
+        None => {
+            let after = ["</sf:Representante>", "</sf:ObligadoEmision>"]
+                .iter()
+                .find_map(|tag| cabecera.find(tag).map(|pos| pos + tag.len()))
+                .ok_or("incidencia_obligado_emision_not_found")?;
+            (
+                start + after,
+                format!(
+                    "\n    <sf:RemisionVoluntaria>\n      {MARK}\n    </sf:RemisionVoluntaria>"
+                ),
+            )
+        }
+    };
+    Ok(format!("{}{insert}{}", &xml[..at], &xml[at..]))
+}
+
 /// Serializa `RegFactuSistemaFacturacion` con un `RegistroAlta` a partir de la factura emitida.
 pub fn build_verifactu_xml_draft(
     invoice: &InvoicePdfData,
@@ -975,6 +1021,85 @@ mod tests {
         let _ = std::fs::remove_file(&target);
         result.expect("recapitulative XML should pass local XSD contract");
         assert!(broken.is_err(), "validator must reject invalid XML");
+    }
+
+    /// Desde `<sfLR:RegistroFactura>` hasta el final: lo que no puede cambiar la marca.
+    fn registro(xml: &str) -> &str {
+        &xml[xml.find("<sfLR:RegistroFactura>").expect("registro")..]
+    }
+
+    #[test]
+    fn incidencia_only_touches_the_cabecera_and_is_idempotent() {
+        let alta = build_verifactu_xml_draft(&invoice(), None).expect("alta");
+        let anulacion = build_verifactu_anulacion_xml_draft(
+            &invoice(),
+            &previous_link(),
+            "2026-05-28T12:05:00Z",
+            AnulacionFlags::default(),
+        )
+        .expect("anulacion");
+        for xml in [alta, anulacion] {
+            let marked = with_incidencia(&xml).expect("marked");
+            assert!(marked.contains(
+                "</sf:ObligadoEmision>\n    <sf:RemisionVoluntaria>\n      <sf:Incidencia>S</sf:Incidencia>\n    </sf:RemisionVoluntaria>\n  </sfLR:Cabecera>"
+            ));
+            assert_eq!(
+                registro(&marked),
+                registro(&xml),
+                "huella y registro intactos"
+            );
+            assert_eq!(with_incidencia(&marked).expect("again"), marked);
+        }
+    }
+
+    /// Cabecera con `Representante` y con `RemisionVoluntaria` ya informada (XSD `CabeceraType`).
+    fn cabeceras() -> (String, String) {
+        let alta = build_verifactu_xml_draft(&invoice(), None).expect("alta");
+        let representante = alta.replace(
+            "</sf:ObligadoEmision>\n",
+            "</sf:ObligadoEmision>\n    <sf:Representante>\n      <sf:NombreRazon>Asesor</sf:NombreRazon>\n      <sf:NIF>B00000000</sf:NIF>\n    </sf:Representante>\n",
+        );
+        let voluntaria = alta.replace(
+            "</sf:ObligadoEmision>\n",
+            "</sf:ObligadoEmision>\n    <sf:RemisionVoluntaria>\n      <sf:FechaFinVeriFactu>31-12-2026</sf:FechaFinVeriFactu>\n    </sf:RemisionVoluntaria>\n",
+        );
+        (representante, voluntaria)
+    }
+
+    #[test]
+    fn incidencia_goes_after_representante_and_inside_remision_voluntaria() {
+        let (representante, voluntaria) = cabeceras();
+        let marked = with_incidencia(&representante).expect("representante");
+        assert!(marked.contains("</sf:Representante>\n    <sf:RemisionVoluntaria>"));
+        assert_eq!(registro(&marked), registro(&representante));
+        let marked = with_incidencia(&voluntaria).expect("voluntaria");
+        assert!(marked.contains(
+            "</sf:FechaFinVeriFactu>\n    <sf:Incidencia>S</sf:Incidencia></sf:RemisionVoluntaria>"
+        ));
+        assert_eq!(marked.matches("<sf:RemisionVoluntaria>").count(), 1);
+        assert!(with_incidencia("<sfLR:RegistroFactura/>").is_err());
+    }
+
+    /// Con PowerShell en el PATH; si no, se salta (como la recapitulativa).
+    #[test]
+    fn incidencia_xml_passes_local_xsd_contract() {
+        if Command::new("powershell").arg("-Version").output().is_err() {
+            eprintln!("powershell no disponible: XSD de Incidencia sin validar");
+            return;
+        }
+        let assets = dev_verifactu_xsd_assets().expect("dev xsd assets");
+        let (representante, voluntaria) = cabeceras();
+        let alta = build_verifactu_xml_draft(&invoice(), None).expect("alta");
+        for xml in [alta, representante, voluntaria] {
+            let target = std::env::temp_dir().join(format!(
+                "cumplefactura-incidencia-{}.xml",
+                uuid::Uuid::new_v4()
+            ));
+            std::fs::write(&target, with_incidencia(&xml).expect("marked")).expect("write");
+            let result = validate_verifactu_xml_file(&target, &assets);
+            let _ = std::fs::remove_file(&target);
+            result.expect("XML with Incidencia should pass local XSD contract");
+        }
     }
 
     #[test]

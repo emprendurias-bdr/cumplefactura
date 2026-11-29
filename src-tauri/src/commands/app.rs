@@ -19,10 +19,7 @@ pub struct AppDefaults {
 /// Resuelve y crea la carpeta de exportación por defecto.
 #[tauri::command]
 pub fn app_defaults_get(app: AppHandle) -> Result<AppDefaults, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("cannot resolve app data dir: {err}"))?;
+    let app_data_dir = crate::db::app_data_dir(&app)?;
     let export_dir = resolve_export_dir(&app, &app_data_dir);
     fs::create_dir_all(&export_dir).map_err(|err| format!("cannot create export dir: {err}"))?;
     Ok(AppDefaults {

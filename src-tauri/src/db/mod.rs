@@ -141,8 +141,30 @@ pub fn migrations() -> Vec<Migration> {
     ]
 }
 
+/// Variable que sustituye la carpeta de datos de la app (base, logos, certificados). La usa la
+/// prueba de escritorio para no escribir en la base real del usuario.
+pub const DATA_DIR_ENV: &str = "CUMPLEFACTURA_DATA_DIR";
+
+/// Carpeta de datos de la app: `CUMPLEFACTURA_DATA_DIR` si está definida y no vacía, si no la
+/// que da Tauri (`%APPDATA%\com.local.cumplefactura` en Windows). Único sitio que la resuelve.
+pub fn app_data_dir<R: tauri::Runtime, M: Manager<R>>(app: &M) -> Result<PathBuf, String> {
+    match data_dir_override(std::env::var(DATA_DIR_ENV).ok()) {
+        Some(dir) => Ok(dir),
+        None => app
+            .path()
+            .app_data_dir()
+            .map_err(|err| format!("cannot resolve app data dir: {err}")),
+    }
+}
+
+fn data_dir_override(value: Option<String>) -> Option<PathBuf> {
+    value
+        .filter(|dir| !dir.trim().is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn init_app_state(app: &tauri::App) -> Result<AppState, Box<dyn Error>> {
-    let app_data_dir = app.path().app_data_dir()?;
+    let app_data_dir = app_data_dir(app)?;
     fs::create_dir_all(&app_data_dir)?;
     let conn = open_database(&app_data_dir.join("cumplefactura.sqlite3"))?;
     Ok(AppState {

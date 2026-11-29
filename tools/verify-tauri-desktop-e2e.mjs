@@ -1,7 +1,8 @@
 // Desktop E2E preflight (real WebDriver opt-in via CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL=1).
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { download as downloadEdgeDriver } from "edgedriver";
 import { cargoTargetDir, commandExists, evidenceDir, pathInfo, root, windowsDriverCandidates, writeEvidence } from "./lib.mjs";
 
@@ -139,8 +140,11 @@ async function fillField(port, sessionId, label, value) {
 
 async function realDesktopSmoke(tauriDriverPath, nativeDriverPath) {
   const port = Number(process.env.CUMPLEFACTURA_TAURI_DRIVER_PORT ?? "4444");
+  // Base nueva en una carpeta temporal: la app hereda CUMPLEFACTURA_DATA_DIR y nunca toca la del usuario.
+  const dataDir = mkdtempSync(join(tmpdir(), "cumplefactura-e2e-"));
   const driver = spawn(tauriDriverPath, ["--port", String(port), "--native-driver", nativeDriverPath], {
     cwd: root,
+    env: { ...process.env, CUMPLEFACTURA_DATA_DIR: dataDir },
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
   });

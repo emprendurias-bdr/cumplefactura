@@ -1033,3 +1033,13 @@ fn company_logo_is_copied_validated_and_cleared() {
     assert!(!std::path::Path::new(&stored).exists());
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+#[test]
+fn data_dir_override_ignores_unset_or_blank_values() {
+    assert_eq!(data_dir_override(None), None);
+    assert_eq!(data_dir_override(Some("  ".to_string())), None);
+    assert_eq!(
+        data_dir_override(Some("C:/tmp/cf-e2e".to_string())),
+        Some(PathBuf::from("C:/tmp/cf-e2e"))
+    );
+}

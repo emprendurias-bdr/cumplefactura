@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 pub const ALLOW_AEAT_ENV: &str = "CUMPLEFACTURA_SIDECAR_ALLOW_AEAT";
 pub const VAULT_DIR_ENV: &str = "CUMPLEFACTURA_CERT_VAULT_DIR";
@@ -62,11 +62,7 @@ impl LaunchConfig {
         })?;
         let vault_dir = match std::env::var(VAULT_DIR_ENV) {
             Ok(dir) if !dir.trim().is_empty() => PathBuf::from(dir),
-            _ => app
-                .path()
-                .app_data_dir()
-                .map_err(|err| format!("cannot resolve app data dir: {err}"))?
-                .join("certs"),
+            _ => crate::db::app_data_dir(app)?.join("certs"),
         };
         std::fs::create_dir_all(&vault_dir)
             .map_err(|err| format!("cannot create certificate vault dir: {err}"))?;

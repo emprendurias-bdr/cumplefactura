@@ -5,7 +5,7 @@ use crate::domain::company::{
     Company, CompanyInput, CompanyUpdateInput, InvoiceSeriesConfig, InvoiceSeriesConfigInput,
 };
 use crate::domain::require;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 /// Alta de empresa (valida dominio → insert SQLite).
 #[tauri::command]
@@ -66,11 +66,7 @@ pub fn company_logo_set(
 ) -> Result<String, String> {
     require("company_id", &company_id)?;
     require("source_path", &source_path)?;
-    let logos_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("app data dir error: {err}"))?
-        .join("logos");
+    let logos_dir = db::app_data_dir(&app)?.join("logos");
     let mut conn = state.lock()?;
     db::set_company_logo(
         &mut conn,

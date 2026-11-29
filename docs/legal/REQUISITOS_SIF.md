@@ -84,6 +84,24 @@ Propuesta para «falta tarea»: **S4 — cola de remisión automática** (filas 
 
 RDL 15/2025, disposición final primera, da nueva redacción a la disposición final cuarta del RRSIF: los contribuyentes del Impuesto sobre Sociedades (RRSIF art. 3.1.a) deben tener los sistemas adaptados **antes del 1 de enero de 2027**; el resto de obligados del art. 3.1 (IRPF con actividades económicas, IRNR con establecimiento permanente, entidades en atribución de rentas), **antes del 1 de julio de 2027**. La FAQ v1.3 confirma ambas fechas. **Coinciden con lo que asume el plan.** Los productores deben ofrecer los productos adaptados en nueve meses desde la entrada en vigor de la Orden (RRSIF art. 3.2 y DF 4.ª); la Orden entró en vigor el 29/10/2024, así que ese plazo ya venció (≈ 29/07/2025, cálculo propio): CumpleFactura no puede venderse como SIF sin estar adaptado y declarado.
 
+### T9 — Incidencia y envío por lotes (29/11/2026)
+
+Decisiones de Ricardo del 29/11/2026 sobre `docs/designs/PROPUESTA_T9_T10_2026-11-29.md`. Norma leída en la copia local de `C:\03 LEGISLACION\legislacion_icac_revision\AEAT\FACTURACION Y SIF\`.
+
+**T9a — `Incidencia=S` (hecho).** Va en `Cabecera/RemisionVoluntaria/Incidencia` (Orden art. 16.4, párr. 1.º; anexo ap. 4; XSD `CabeceraType`) y solo cuando hay prueba de un fallo técnico:
+1. fallo propio: el registro ya tuvo un intento sin confirmar (`transport_error`) o un intento de la cola que acabó en error sin llegar a la AEAT;
+2. cola bloqueada: el registro se generó mientras su empresa tenía la cola parada por un fallo así.
+
+No son incidencia la espera `TiempoEsperaEnvio` (art. 16.2), un rechazo de la AEAT ni el envío real apagado. La marca va en una copia del XML (otro `xml_sha256`); el registro y su huella no cambian, porque la Cabecera no entra en la huella. Código: `services/verifactu.rs` (`with_incidencia`), `db/fiscal.rs` (`remision_incidencia`) y `services/remision.rs` (`package`). La prueba de cada fallo queda en la auditoría (art. 16.4, párr. 3.º).
+
+**T9b — envío por lotes (no hecho, queda para después de la GA).**
+- La v1 envía **1 registro por envío**. Cumple la Orden art. 16.2.c: el siguiente envío sale cuando pasan «t» segundos o cuando se acumulan los registros del límite, «la circunstancia que ocurra primero».
+- Límite para cuando se haga: **1.000 registros por envío** (anexo ap. 2.2, «de 1 a 1.000 veces», y ap. 4, «hasta un máximo de 1.000 por fichero remitido»; XSD `SuministroLR`, `RegistroFactura maxOccurs="1000"`). Un lote es de una sola empresa (un solo `ObligadoEmision`) y puede mezclar altas y anulaciones (anexo ap. 4, «indistintamente»).
+- Riesgo: el índice único `verifactu_submissions_accepted_idx(xml_sha256)` de la migración 009 choca con los lotes, porque varios registros aceptados compartirían el hash del fichero. Hará falta una migración nueva y revisar `db::verifactu_xml_already_accepted`. Además, el sidecar solo lee la primera `RespuestaLinea`.
+- Coste aceptado: tras una incidencia la cola baja a unos 60 registros por hora con t = 60 s.
+
+**Punto abierto.** Los registros que salen tarde porque la app estaba cerrada (sin fallo técnico) **no llevan `Incidencia`** (decisión de Ricardo del 29/11/2026). La Orden art. 16.4 habla de «alguna incidencia técnica» y no fija un umbral de tiempo; cerrar la app no es un fallo. Revisar si la AEAT o la FAQ lo aclaran.
+
 ## Preguntas abiertas para Ricardo
 
 1. ¿Se crea S4 (cola de remisión automática) antes del congelado del 14/12? Sin ella la app no es VERI\*FACTU (fila 11).

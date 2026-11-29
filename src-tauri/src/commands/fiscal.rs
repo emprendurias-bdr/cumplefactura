@@ -537,11 +537,15 @@ pub fn remision_run(
     let write = |conn: &rusqlite::Connection, invoice_id: &str, path: &str| {
         write_alta_xml(&app, conn, invoice_id, path).map(|_| ())
     };
+    let validate = |path: &std::path::Path| {
+        verifactu::validate_verifactu_xml_file(path, &resolve_verifactu_xsd_assets(&app)?)
+    };
     remision::Queue {
         state: &state,
         client: &connect,
         xml_dir: &xml_dir,
         write_alta_xml: &write,
+        validate_xml: &validate,
     }
     .run(
         &remision::Credentials {

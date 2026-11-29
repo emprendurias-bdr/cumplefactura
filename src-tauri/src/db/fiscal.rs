@@ -14,6 +14,14 @@ pub const AEAT_ERROR_REGISTRO_NO_EXISTE: &str = "3002";
 /// `payload_version` de las exportaciones XML de anulación: así se sabe, al guardar
 /// la respuesta de la AEAT, que el envío era una anulación.
 pub const ANULACION_PAYLOAD_VERSION: &str = "verifactu-anulacion-xml-v1";
+/// T9a: copia de la anulación con `Incidencia=S` que genera la cola. Versión propia para
+/// que `pending_anulacion_export` siga devolviendo la anulación archivada, no la copia.
+pub const ANULACION_INCIDENCIA_PAYLOAD_VERSION: &str = "verifactu-anulacion-incidencia-xml-v1";
+/// T9a: evento de un intento de la cola que acabó en error sin respuesta de la AEAT (sidecar,
+/// certificado o preparación del XML; no la espera ni el envío apagado). Es la prueba de la
+/// incidencia (Orden HAC/1177/2024, art. 16.4, párr. 3.º); va por registro (`fiscal_record`),
+/// porque `audit_events` solo guarda el hash del contenido del evento.
+pub const INCIDENCIA_ACTION: &str = "remision_incidencia";
 
 /// Registra la anulación en la cadena y deja la factura en `VoidPending`. Vale desde
 /// `Issued` o desde `VoidRejected` (reintento tras rechazo).
@@ -503,8 +511,12 @@ pub fn record_verifactu_submission(
     )?;
     let is_anulacion = tx
         .query_row(
-            "SELECT payload_version = ?2 FROM fiscal_exports WHERE id = ?1",
-            params![record.fiscal_export_id, ANULACION_PAYLOAD_VERSION],
+            "SELECT payload_version IN (?2, ?3) FROM fiscal_exports WHERE id = ?1",
+            params![
+                record.fiscal_export_id,
+                ANULACION_PAYLOAD_VERSION,
+                ANULACION_INCIDENCIA_PAYLOAD_VERSION
+            ],
             |row| row.get::<_, bool>(0),
         )
         .optional()
@@ -591,26 +603,44 @@ pub fn pending_anulacion_export(
 /// Comprueba que una exportación de anulación es la de la anulación pendiente: un XML
 /// de anulación antiguo (ya rechazado o resuelto) no se puede reenviar, porque su
 /// respuesta se aplicaría a otra anulación. Las exportaciones de alta pasan sin más.
+/// La copia con `Incidencia=S` vale si se exportó después de la anulación pendiente.
 pub fn check_anulacion_export_is_current(
     conn: &Connection,
     export_id: &str,
     invoice_id: &str,
 ) -> Result<(), String> {
-    let is_anulacion: bool = conn
+    let version: Option<String> = conn
         .query_row(
-            "SELECT payload_version = ?2 FROM fiscal_exports WHERE id = ?1",
-            params![export_id, ANULACION_PAYLOAD_VERSION],
+            "SELECT payload_version FROM fiscal_exports WHERE id = ?1",
+            params![export_id],
             |row| row.get(0),
         )
         .optional()
+        .map_err(db_error)?;
+    let incidencia = match version.as_deref() {
+        Some(ANULACION_PAYLOAD_VERSION) => false,
+        Some(ANULACION_INCIDENCIA_PAYLOAD_VERSION) => true,
+        _ => return Ok(()),
+    };
+    let Some((current, _, _)) = pending_anulacion_export(conn, invoice_id)? else {
+        return Err("anulacion_not_pending".to_string());
+    };
+    let is_current = if incidencia {
+        conn.query_row(
+            "SELECT COUNT(*) FROM fiscal_exports copy, fiscal_exports base
+             WHERE copy.id = ?1 AND base.id = ?2 AND copy.rowid > base.rowid",
+            params![export_id, current],
+            |row| row.get::<_, i64>(0),
+        )
         .map_err(db_error)?
-        .unwrap_or(false);
-    if !is_anulacion {
-        return Ok(());
-    }
-    match pending_anulacion_export(conn, invoice_id)? {
-        Some((current, _, _)) if current == export_id => Ok(()),
-        _ => Err("anulacion_not_pending".to_string()),
+            == 1
+    } else {
+        current == export_id
+    };
+    if is_current {
+        Ok(())
+    } else {
+        Err("anulacion_not_pending".to_string())
     }
 }
 
@@ -816,15 +846,20 @@ pub fn pending_remision(conn: &Connection) -> Result<Vec<PendingRemision>, Strin
              WHERE (fr.record_type = 'Alta' AND NOT EXISTS (
                       SELECT 1 FROM verifactu_submissions s
                       JOIN fiscal_exports fe ON fe.id = s.fiscal_export_id
-                      WHERE s.invoice_id = fr.invoice_id AND fe.payload_version <> ?1
+                      WHERE s.invoice_id = fr.invoice_id AND fe.payload_version NOT IN (?1, ?3)
                         AND s.status IN ('accepted', 'accepted_with_errors', 'rejected')))
                 OR (fr.record_type = 'Anulacion' AND i.status = ?2 AND NOT EXISTS (
                       SELECT 1 FROM anulacion_outcomes ao WHERE ao.fiscal_record_id = fr.id))
              ORDER BY fr.company_id, fr.rowid",
         )
         .map_err(db_error)?;
+    let versions = params![
+        ANULACION_PAYLOAD_VERSION,
+        VOID_PENDING,
+        ANULACION_INCIDENCIA_PAYLOAD_VERSION
+    ];
     let rows = stmt
-        .query_map(params![ANULACION_PAYLOAD_VERSION, VOID_PENDING], |row| {
+        .query_map(versions, |row| {
             Ok(PendingRemision {
                 fiscal_record_id: row.get(0)?,
                 invoice_id: row.get(1)?,
@@ -846,12 +881,90 @@ pub fn alta_export_with_hash(
     conn.query_row(
         "SELECT id FROM fiscal_exports
          WHERE invoice_id = ?1 AND upper(payload_hash) = upper(?2)
-           AND payload_version <> ?3 AND status = 'xml_exported'
+           AND payload_version NOT IN (?3, ?4) AND status = 'xml_exported'
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
-        params![invoice_id, xml_sha256, ANULACION_PAYLOAD_VERSION],
+        params![
+            invoice_id,
+            xml_sha256,
+            ANULACION_PAYLOAD_VERSION,
+            ANULACION_INCIDENCIA_PAYLOAD_VERSION
+        ],
         |row| row.get(0),
     )
     .optional()
+    .map_err(db_error)
+}
+
+/// Exportación de la copia con `Incidencia=S` de la anulación, ya registrada con ese hash.
+pub fn anulacion_incidencia_export_with_hash(
+    conn: &Connection,
+    invoice_id: &str,
+    xml_sha256: &str,
+) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT id FROM fiscal_exports
+         WHERE invoice_id = ?1 AND upper(payload_hash) = upper(?2)
+           AND payload_version = ?3 AND status = 'xml_exported'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        params![invoice_id, xml_sha256, ANULACION_INCIDENCIA_PAYLOAD_VERSION],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(db_error)
+}
+
+/// T9a: `true` si el registro pendiente va con `Incidencia=S` (Orden HAC/1177/2024,
+/// art. 16.4, párr. 1.º). Solo con prueba de un fallo técnico (decisión de Ricardo del
+/// 29/11/2026; `docs/designs/PROPUESTA_T9_T10_2026-11-29.md`, T9a):
+/// 1. fallo propio: el registro ya tuvo un intento sin confirmar (`transport_error`) en
+///    `endpoint` o que falló antes de llegar a la AEAT (`INCIDENCIA_ACTION`, local: sin puerto);
+/// 2. cola bloqueada: se generó después de un fallo así de su empresa y antes de que la
+///    AEAT volviera a dar una respuesta definitiva a esa empresa, en cualquier puerto: la
+///    cola es una por empresa (`pending_remision`), así que esa respuesta prueba que fluía.
+///
+/// No cuentan la espera `TiempoEsperaEnvio` (art. 16.2), los rechazos ni el envío apagado:
+/// no dejan ninguna de esas dos pruebas. Las horas se comparan como instantes (`julianday`):
+/// `generated_at` lleva desfase local y las demás van en UTC.
+pub fn remision_incidencia(
+    conn: &Connection,
+    item: &PendingRemision,
+    endpoint_name: &str,
+) -> Result<bool, String> {
+    conn.query_row(
+        "WITH failures(fiscal_record_id, invoice_id, is_anulacion, at) AS (
+           SELECT NULL, s.invoice_id, fe.payload_version IN (?6, ?7), julianday(s.submitted_at)
+           FROM verifactu_submissions s
+           JOIN fiscal_exports fe ON fe.id = s.fiscal_export_id
+           JOIN invoices i ON i.id = s.invoice_id
+           WHERE s.status = 'transport_error' AND s.endpoint_name = ?5 AND i.company_id = ?3
+           UNION ALL
+           SELECT f.id, f.invoice_id, f.record_type = 'Anulacion', julianday(a.occurred_at)
+           FROM audit_events a
+           JOIN fiscal_records f ON f.id = a.entity_id
+           WHERE a.action = ?8 AND a.entity_type = 'fiscal_record' AND f.company_id = ?3
+         )
+         SELECT EXISTS (SELECT 1 FROM failures x WHERE
+           (x.at >= julianday(?4) AND (x.fiscal_record_id = ?1 OR (x.fiscal_record_id IS NULL
+              AND x.invoice_id = ?2 AND x.is_anulacion = (?9 = 'Anulacion'))))
+           OR (x.at < julianday(?4) AND NOT EXISTS (
+              SELECT 1 FROM verifactu_submissions r JOIN invoices ri ON ri.id = r.invoice_id
+              WHERE ri.company_id = ?3
+                AND r.status IN ('accepted', 'accepted_with_errors', 'rejected')
+                AND julianday(r.submitted_at) > x.at
+                AND julianday(r.submitted_at) < julianday(?4))))",
+        params![
+            item.fiscal_record_id,
+            item.invoice_id,
+            item.company_id,
+            item.generated_at,
+            endpoint_name,
+            ANULACION_PAYLOAD_VERSION,
+            ANULACION_INCIDENCIA_PAYLOAD_VERSION,
+            INCIDENCIA_ACTION,
+            item.record_type,
+        ],
+        |row| row.get(0),
+    )
     .map_err(db_error)
 }
 

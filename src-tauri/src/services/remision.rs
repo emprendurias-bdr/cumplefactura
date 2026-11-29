@@ -18,8 +18,10 @@
 //!   Si el sidecar o el certificado fallan antes de salir hacia la AEAT, se para todo.
 //! - Un envío lleva un registro (máximo del diseño de registro: 1.000). La AEAT pide esperar
 //!   tras cada envío, así que el siguiente sale en la siguiente vuelta (`next_attempt_at`).
-//! - Un reenvío tras «sin confirmar» lleva el mismo XML; si ya había llegado, la AEAT lo
-//!   marca como `RegistroDuplicado` y el sidecar devuelve el estado que ya consta allí.
+//! - T9a (art. 16.4, párr. 1.º): un registro con prueba de fallo técnico (`db::remision_incidencia`)
+//!   sale con `Incidencia=S` en la Cabecera, en una copia del XML con otro `xml_sha256`; el
+//!   registro y su huella no cambian. Si ya había llegado, la AEAT lo marca como
+//!   `RegistroDuplicado` (va por `IDFactura`) y el sidecar devuelve el estado que ya consta allí.
 //! - Con el envío real apagado (S3), las vueltas automáticas no envían nada.
 //! - Cada intento deja el evento de auditoría `remision_attempted` (S2), también los que
 //!   fallan antes de llegar a la AEAT; los que llegan dejan además `verifactu_submitted`.
@@ -32,6 +34,7 @@
 
 use crate::db::{self, AppState, PendingRemision};
 use crate::services::sidecar_process::SidecarClient;
+use crate::services::verifactu;
 use crate::services::verifactu_submit::{self, SubmitInput};
 use chrono::Utc;
 use fiscal_contract::messages::InvokeSubmitResponse;
@@ -135,6 +138,8 @@ pub struct Queue<'a> {
     pub xml_dir: &'a Path,
     /// Escribe y valida contra el XSD el XML de alta de la factura en la ruta dada.
     pub write_alta_xml: &'a dyn Fn(&Connection, &str, &str) -> Result<(), String>,
+    /// Valida contra el XSD el XML de la ruta dada (la copia con `Incidencia=S`).
+    pub validate_xml: &'a dyn Fn(&Path) -> Result<(), String>,
 }
 
 impl Queue<'_> {
@@ -160,25 +165,40 @@ impl Queue<'_> {
         }
         let mut stopped: Vec<String> = Vec::new();
         let mut last_error = None;
-        for item in pending {
+        for (index, item) in pending.iter().enumerate() {
             if stopped.contains(&item.company_id) {
                 continue;
             }
             let outcome = self
-                .package(&item, credentials)
+                .package(item, credentials)
                 .and_then(|input| send(self.state, self.client, input));
             if let Err(err) = &outcome {
                 if err.starts_with(WAIT_PREFIX) {
                     // La AEAT pidió esperar: no es un intento; sale en la siguiente vuelta.
-                    stopped.push(item.company_id);
+                    stopped.push(item.company_id.clone());
                     continue;
                 }
             }
-            self.audit(&item, automatic, &outcome)?;
+            // T9a: un fallo del sidecar o del certificado para la vuelta entera, así que las
+            // empresas que quedan sin intentar también tienen la cola parada por él: su primer
+            // registro pendiente se lleva la prueba (`pending` va ordenado por empresa).
+            let mut blocked: Vec<&PendingRemision> = Vec::new();
+            if matches!(&outcome, Err(err) if verifactu_submit::failed_before_aeat(err)) {
+                for other in &pending[index + 1..] {
+                    if other.company_id != item.company_id
+                        && blocked
+                            .last()
+                            .is_none_or(|b| b.company_id != other.company_id)
+                    {
+                        blocked.push(other);
+                    }
+                }
+            }
+            self.audit(item, automatic, &outcome, &blocked)?;
             match outcome {
                 Ok((_, aeat)) if aeat.status == "transport_error" => {
                     last_error = aeat.descripcion_error.or(Some("transport_error".into()));
-                    stopped.push(item.company_id);
+                    stopped.push(item.company_id.clone());
                 }
                 Ok(_) => {}
                 Err(err) if verifactu_submit::failed_before_aeat(&err) => {
@@ -186,7 +206,7 @@ impl Queue<'_> {
                 }
                 Err(err) => {
                     last_error = Some(err);
-                    stopped.push(item.company_id);
+                    stopped.push(item.company_id.clone());
                 }
             }
         }
@@ -248,6 +268,13 @@ impl Queue<'_> {
             db::pending_anulacion_export(&conn, &item.invoice_id)?
                 .ok_or_else(|| "anulacion_not_pending".to_string())?
         };
+        let endpoint = db::get_app_settings(&conn)?.effective_endpoint();
+        let (export_id, xml_path, xml_sha256) =
+            if db::remision_incidencia(&conn, item, endpoint.as_str())? {
+                self.incidencia_copy(&conn, item, &xml_path, &xml_sha256)?
+            } else {
+                (export_id, xml_path, xml_sha256)
+            };
         Ok(SubmitInput {
             invoice_id: item.invoice_id.clone(),
             export_id,
@@ -258,12 +285,81 @@ impl Queue<'_> {
         })
     }
 
-    /// Evento `remision_attempted` de cada intento, con su resultado.
+    /// T9a: copia del XML ya exportado del registro con `Incidencia=S` (`verifactu::with_incidencia`),
+    /// validada contra el XSD y registrada con su evento (S2b). Se reusa en los reintentos.
+    fn incidencia_copy(
+        &self,
+        conn: &Connection,
+        item: &PendingRemision,
+        base_path: &str,
+        base_sha256: &str,
+    ) -> Result<(String, String, String), String> {
+        let alta = item.record_type == "Alta";
+        // Una anulación por registro (tras un rechazo hay otra): la copia va por registro.
+        let owner = if alta {
+            &item.invoice_id
+        } else {
+            &item.fiscal_record_id
+        };
+        let path = self.xml_dir.join(format!(
+            "{owner}-{}-incidencia.xml",
+            item.record_type.to_lowercase()
+        ));
+        let path_text = path.to_string_lossy().to_string();
+        if let Ok(bytes) = std::fs::read(&path) {
+            let sha = verifactu_submit::sha256_upper(&bytes);
+            let found = if alta {
+                db::alta_export_with_hash(conn, &item.invoice_id, &sha)?
+            } else {
+                db::anulacion_incidencia_export_with_hash(conn, &item.invoice_id, &sha)?
+            };
+            if let Some(export_id) = found {
+                return Ok((export_id, path_text, sha));
+            }
+        }
+        let base = std::fs::read_to_string(base_path)
+            .map_err(|err| format!("remision_xml_read_error: {err}"))?;
+        // Solo se marca el XML que se exportó y validó: nunca uno cambiado después.
+        if !verifactu_submit::sha256_upper(base.as_bytes()).eq_ignore_ascii_case(base_sha256) {
+            return Err("remision_xml_hash_mismatch".to_string());
+        }
+        let marked = verifactu::with_incidencia(&base)?;
+        std::fs::create_dir_all(self.xml_dir)
+            .map_err(|err| format!("remision_dir_error: {err}"))?;
+        let _ = std::fs::remove_file(&path);
+        let version = if alta {
+            verifactu_submit::PAYLOAD_VERSION
+        } else {
+            db::ANULACION_INCIDENCIA_PAYLOAD_VERSION
+        };
+        let export = db::audited_file_export(
+            conn,
+            &path_text,
+            || {
+                std::fs::write(&path, &marked)
+                    .map_err(|err| format!("remision_xml_write_error: {err}"))?;
+                (self.validate_xml)(&path).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&path);
+                })
+            },
+            |tx, ()| {
+                let export =
+                    verifactu_submit::record_xml_export(tx, &item.invoice_id, &path_text, version)?;
+                db::audit_change(tx, "invoice", &item.invoice_id, "xml_exported", &export)?;
+                Ok(export)
+            },
+        )?;
+        Ok((export.export_id, path_text, export.xml_sha256))
+    }
+
+    /// Evento `remision_attempted` de cada intento, con su resultado. `blocked`: primer
+    /// registro de las empresas que la vuelta deja sin intentar por el mismo fallo.
     fn audit(
         &self,
         item: &PendingRemision,
         automatic: bool,
         outcome: &Result<(String, InvokeSubmitResponse), String>,
+        blocked: &[&PendingRemision],
     ) -> Result<(), String> {
         let (submission_id, result, error) = match outcome {
             Ok((id, aeat)) => (Some(id.as_str()), aeat.status.as_str(), None),
@@ -286,8 +382,39 @@ impl Queue<'_> {
                 "error": error,
             }),
         )?;
+        // T9a: prueba del fallo antes de llegar a la AEAT (art. 16.4, párr. 3.º). Las esperas
+        // no llegan aquí y los rechazos de configuración del sidecar no son incidencia.
+        if let Some(err) = error.filter(|err| !configuration_error(err)) {
+            for record in std::iter::once(item).chain(blocked.iter().copied()) {
+                db::audit_change(
+                    &tx,
+                    "fiscal_record",
+                    &record.fiscal_record_id,
+                    db::INCIDENCIA_ACTION,
+                    &serde_json::json!({
+                        "invoice_id": record.invoice_id,
+                        "error": err,
+                        "attempted": item.fiscal_record_id,
+                    }),
+                )?;
+            }
+        }
         tx.commit().map_err(|err| err.to_string())
     }
+}
+
+/// Rechazos del sidecar por configuración, no por un fallo técnico (T9a): envío real
+/// apagado (S3: sin `--allow-aeat`, o sin `--allow-production` en producción) o puerto no
+/// permitido. Ver `sidecar/src/handlers.rs`, `invoke_submit`.
+fn configuration_error(err: &str) -> bool {
+    const CODES: [&str; 3] = [
+        "aeat_calls_disabled",
+        "production_endpoint_disabled",
+        "endpoint_name_not_allowed",
+    ];
+    err.strip_prefix("sidecar_http_")
+        .and_then(|rest| rest.split_once(": "))
+        .is_some_and(|(_, code)| CODES.contains(&code))
 }
 
 /// Estado de la cola sin enviar nada.
@@ -392,9 +519,15 @@ mod tests {
                     .unwrap()
                     .push(body["xml"].as_str().unwrap().to_string());
                 let answer = reply(&body);
+                // Como el sidecar real: sus rechazos llevan `error` y van con 409.
+                let code = if answer.get("error").is_some() {
+                    409
+                } else {
+                    200
+                };
                 (&stream)
                     .write_all(&response_bytes(
-                        200,
+                        code,
                         "application/json",
                         answer.to_string().as_bytes(),
                     ))
@@ -424,10 +557,57 @@ mod tests {
         })
     }
 
+    /// Rechazo del sidecar antes de llamar a la AEAT (`handlers::invoke_submit`).
+    fn sidecar_rejects(code: &'static str) -> Reply {
+        Box::new(
+            move |_: &Value| serde_json::json!({ "error": code, "external_call_performed": false }),
+        )
+    }
+
     struct Fixture {
         state: AppState,
         invoices: Vec<String>,
         dir: PathBuf,
+        company_id: String,
+        customer_id: String,
+    }
+
+    /// Emite otra factura de la empresa, encadenada a la última, generada a `issued_at`.
+    fn issue(
+        conn: &mut Connection,
+        company_id: &str,
+        customer_id: &str,
+        issued_at: String,
+    ) -> String {
+        let (count, previous): (i64, Option<String>) = conn
+            .query_row(
+                "SELECT COUNT(*), (SELECT fiscal_hash FROM fiscal_records ORDER BY rowid DESC LIMIT 1)
+                 FROM fiscal_records",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let mut issued = invoice(company_id.to_string(), customer_id.to_string());
+        issued.number = Some(count + 1);
+        issued.status = InvoiceStatus::Issued;
+        issued.issued_at = Some(issued_at);
+        let hash = format!("{count:X}").repeat(64)[..64].to_string();
+        let event = AuditEvent::invoice_issued(
+            issued.id.clone(),
+            "tester".to_string(),
+            hash.clone(),
+            db::latest_audit_hash(conn).unwrap(),
+        );
+        db::insert_issued_invoice_from_draft(
+            conn,
+            &issued,
+            &hash,
+            previous.as_deref(),
+            &event,
+            None,
+        )
+        .unwrap();
+        issued.id
     }
 
     /// `n` facturas emitidas y encadenadas de una empresa, con el envío real encendido.
@@ -437,42 +617,14 @@ mod tests {
         let customer = customer();
         db::insert_company(&conn, &company).unwrap();
         db::upsert_customer(&conn, &customer).unwrap();
-        let mut previous: Option<String> = None;
-        let mut invoices = Vec::new();
-        for index in 0..n {
-            let mut issued = invoice(company.id.clone(), customer.id.clone());
-            issued.number = Some(index as i64 + 1);
-            issued.status = InvoiceStatus::Issued;
-            // Hora local con desfase, como guarda la app las altas.
-            issued.issued_at = Some(format!("2026-05-28T12:0{index}:00+02:00"));
-            let hash = format!("{index:X}").repeat(64)[..64].to_string();
-            let event = AuditEvent::invoice_issued(
-                issued.id.clone(),
-                "tester".to_string(),
-                hash.clone(),
-                db::latest_audit_hash(&conn).unwrap(),
-            );
-            db::insert_issued_invoice_from_draft(
-                &mut conn,
-                &issued,
-                &hash,
-                previous.as_deref(),
-                &event,
-                None,
-            )
-            .unwrap();
-            previous = Some(hash);
-            invoices.push(issued.id);
-        }
-        db::update_app_settings(
-            &conn,
-            AppSettingsInput {
-                certificate_password_mode: "env".to_string(),
-                aeat_sending_enabled: sending_enabled,
-                ..crate::db::tests::settings_input()
-            },
-        )
-        .unwrap();
+        // Hora local con desfase, como guarda la app las altas.
+        let invoices = (0..n)
+            .map(|index| {
+                let at = format!("2026-05-28T12:0{index}:00+02:00");
+                issue(&mut conn, &company.id, &customer.id, at)
+            })
+            .collect();
+        set_settings(&conn, sending_enabled, "test");
         let dir = std::env::temp_dir().join(format!("cf-remision-{}", uuid::Uuid::new_v4()));
         Fixture {
             state: AppState {
@@ -481,17 +633,58 @@ mod tests {
             },
             invoices,
             dir,
+            company_id: company.id,
+            customer_id: customer.id,
         }
     }
 
-    fn write_alta(_: &Connection, invoice_id: &str, path: &str) -> Result<(), String> {
-        std::fs::write(
-            path,
-            format!(
-                "<sfLR:RegFactuSistemaFacturacion>{invoice_id}</sfLR:RegFactuSistemaFacturacion>"
-            ),
+    fn set_settings(conn: &Connection, sending_enabled: bool, environment: &str) {
+        db::update_app_settings(
+            conn,
+            AppSettingsInput {
+                certificate_password_mode: "env".to_string(),
+                aeat_sending_enabled: sending_enabled,
+                verifactu_environment: environment.to_string(),
+                production_confirmed: true,
+                ..crate::db::tests::settings_input()
+            },
         )
-        .map_err(|err| err.to_string())
+        .unwrap();
+    }
+
+    /// Emite una factura ahora de la empresa, con la cola en el estado que haya dejado el test.
+    fn issue_now(fx: &Fixture, company_id: &str) -> String {
+        // Milisegundos de margen: `julianday` compara con esa precisión.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut conn = fx.state.lock().unwrap();
+        let at = chrono::Local::now().to_rfc3339();
+        let id = issue(&mut conn, company_id, &fx.customer_id, at);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        id
+    }
+
+    /// XML con la forma de la Cabecera real; el registro es solo el id de la factura.
+    fn xml_with(registro: &str) -> String {
+        format!(
+            "<sfLR:RegFactuSistemaFacturacion>\n  <sfLR:Cabecera>\n    <sf:ObligadoEmision>\n    </sf:ObligadoEmision>\n  </sfLR:Cabecera>\n  <sfLR:RegistroFactura>{registro}</sfLR:RegistroFactura>\n</sfLR:RegFactuSistemaFacturacion>\n"
+        )
+    }
+
+    fn write_alta(_: &Connection, invoice_id: &str, path: &str) -> Result<(), String> {
+        std::fs::write(path, xml_with(invoice_id)).map_err(|err| err.to_string())
+    }
+
+    /// El XSD real se prueba en `verifactu::tests`.
+    fn validate(_: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn incidencia(xml: &str) -> bool {
+        xml.contains("<sf:Incidencia>S</sf:Incidencia>")
+    }
+
+    fn registro(xml: &str) -> &str {
+        &xml[xml.find("<sfLR:RegistroFactura>").unwrap()..]
     }
 
     fn credentials() -> Credentials {
@@ -509,9 +702,36 @@ mod tests {
             client: &connect,
             xml_dir: &fx.dir,
             write_alta_xml: &write_alta,
+            validate_xml: &validate,
         }
         .run(&credentials(), automatic)
         .unwrap()
+    }
+
+    /// Vuelta con el sidecar caído (no se pudo hablar con él).
+    fn run_down(fx: &Fixture) -> RemisionStatus {
+        let down = || Err::<SidecarClient, String>("sidecar_connection_error: refused".into());
+        Queue {
+            state: &fx.state,
+            client: &down,
+            xml_dir: &fx.dir,
+            write_alta_xml: &write_alta,
+            validate_xml: &validate,
+        }
+        .run(&credentials(), true)
+        .unwrap()
+    }
+
+    fn incidencia_events(fx: &Fixture) -> i64 {
+        fx.state
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE action = ?1",
+                [db::INCIDENCIA_ACTION],
+                |row| row.get(0),
+            )
+            .unwrap()
     }
 
     fn sent_invoices(sidecar: &FakeSidecar, fx: &Fixture) -> Vec<usize> {
@@ -560,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn network_failure_leaves_it_pending_and_retry_resends_the_same_xml() {
+    fn network_failure_leaves_it_pending_and_retry_marks_incidencia() {
         let fx = fixture(2, true);
         let sidecar = fake_sidecar(vec![
             aeat("transport_error", None),
@@ -576,9 +796,46 @@ mod tests {
         let second = run(&fx, &sidecar, false);
         assert_eq!(sent_invoices(&sidecar, &fx), vec![0, 0, 1]);
         assert_eq!(second.pending, 0);
-        let received = sidecar.received.lock().unwrap();
-        assert_eq!(received[0], received[1], "el reintento lleva el mismo XML");
+        let received = sidecar.received.lock().unwrap().clone();
+        // T9a: el reintento avisa de la incidencia; el registro (y su huella) es el mismo.
+        assert!(!incidencia(&received[0]) && incidencia(&received[1]));
+        assert_eq!(registro(&received[0]), registro(&received[1]));
+        // El segundo se generó antes del fallo: no estuvo parado por él.
+        assert!(!incidencia(&received[2]));
         assert_eq!(attempts(&fx), 3);
+    }
+
+    #[test]
+    fn record_generated_while_the_queue_is_blocked_marks_incidencia() {
+        let fx = fixture(1, true);
+        let sidecar = fake_sidecar(vec![
+            aeat("transport_error", None),
+            aeat("accepted", None),
+            aeat("accepted", None),
+            aeat("accepted", None),
+        ]);
+        run(&fx, &sidecar, true);
+        let blocked = issue_now(&fx, &fx.company_id);
+        run(&fx, &sidecar, true);
+        // Tras una respuesta definitiva la cola ya no está parada: el siguiente va sin marca.
+        let after = issue_now(&fx, &fx.company_id);
+        run(&fx, &sidecar, true);
+        let received = sidecar.received.lock().unwrap().clone();
+        assert_eq!(received.len(), 4);
+        assert!(received[2].contains(&blocked) && incidencia(&received[2]));
+        assert!(received[3].contains(&after) && !incidencia(&received[3]));
+    }
+
+    #[test]
+    fn rejection_is_not_an_incidencia() {
+        let fx = fixture(1, true);
+        let sidecar = fake_sidecar(vec![aeat("rejected", None), aeat("accepted", None)]);
+        run(&fx, &sidecar, true);
+        issue_now(&fx, &fx.company_id);
+        run(&fx, &sidecar, true);
+        let received = sidecar.received.lock().unwrap().clone();
+        assert_eq!(received.len(), 2);
+        assert!(!received.iter().any(|xml| incidencia(xml)));
     }
 
     #[test]
@@ -606,6 +863,13 @@ mod tests {
         forget_wait(&fx);
         run(&fx, &sidecar, true);
         assert_eq!(sent_invoices(&sidecar, &fx), vec![0, 1, 2]);
+        // La espera de la AEAT es control de flujo (art. 16.2), no incidencia.
+        assert!(!sidecar
+            .received
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|xml| incidencia(xml)));
     }
 
     #[test]
@@ -648,21 +912,79 @@ mod tests {
     #[test]
     fn sidecar_down_stops_the_round_and_audits_the_attempt() {
         let fx = fixture(2, true);
-        let down = || Err::<SidecarClient, String>("sidecar_connection_error: refused".into());
-        let status = Queue {
-            state: &fx.state,
-            client: &down,
-            xml_dir: &fx.dir,
-            write_alta_xml: &write_alta,
-        }
-        .run(&credentials(), true)
-        .unwrap();
+        let status = run_down(&fx);
         assert_eq!(status.pending, 2);
         assert!(status
             .last_error
             .unwrap()
             .starts_with("sidecar_connection_error"));
         assert_eq!(attempts(&fx), 1, "se audita y no se intenta el siguiente");
+
+        // T9a: el intento fallido es prueba de incidencia para ese registro, no para el otro.
+        let sidecar = fake_sidecar(vec![aeat("accepted", None), aeat("accepted", None)]);
+        run(&fx, &sidecar, true);
+        let received = sidecar.received.lock().unwrap().clone();
+        assert!(incidencia(&received[0]) && !incidencia(&received[1]));
+    }
+
+    #[test]
+    fn sidecar_down_marks_every_company_it_stops() {
+        let fx = fixture(1, true);
+        let other = {
+            let mut conn = fx.state.lock().unwrap();
+            let mut company = company();
+            company.tax_id = "B00000001".to_string();
+            db::insert_company(&conn, &company).unwrap();
+            let at = "2026-05-28T12:05:00+02:00".to_string();
+            issue(&mut conn, &company.id, &fx.customer_id, at);
+            company.id
+        };
+        run_down(&fx);
+        assert_eq!(attempts(&fx), 1, "solo se intentó la primera empresa");
+        // La otra empresa emite durante la caída: su cola también está parada.
+        let during = issue_now(&fx, &other);
+        let sidecar = fake_sidecar(vec![
+            aeat("accepted", None),
+            aeat("accepted", None),
+            aeat("accepted", None),
+        ]);
+        run(&fx, &sidecar, true);
+        let received = sidecar.received.lock().unwrap().clone();
+        assert_eq!(received.len(), 3);
+        assert!(received.iter().any(|xml| xml.contains(&during)));
+        assert!(received.iter().all(|xml| incidencia(xml)));
+    }
+
+    #[test]
+    fn local_failure_is_cleared_by_a_response_in_another_endpoint() {
+        let fx = fixture(1, true);
+        run_down(&fx);
+        let sidecar = fake_sidecar(vec![aeat("accepted", None), aeat("accepted", None)]);
+        run(&fx, &sidecar, true);
+        // Tras responder Pruebas, se pasa a producción: el fallo antiguo ya no para la cola.
+        set_settings(&fx.state.lock().unwrap(), true, "production");
+        let new = issue_now(&fx, &fx.company_id);
+        run(&fx, &sidecar, true);
+        let received = sidecar.received.lock().unwrap().clone();
+        assert!(incidencia(&received[0]));
+        assert!(received[1].contains(&new) && !incidencia(&received[1]));
+    }
+
+    #[test]
+    fn sending_disabled_rejections_are_not_an_incidencia() {
+        for code in ["aeat_calls_disabled", "production_endpoint_disabled"] {
+            let fx = fixture(1, false);
+            let sidecar = fake_sidecar(vec![sidecar_rejects(code), aeat("accepted", None)]);
+            // «Reintentar ahora» con el envío apagado: el sidecar lo rechaza por configuración.
+            let status = run(&fx, &sidecar, false);
+            assert_eq!(status.last_error, Some(format!("sidecar_http_409: {code}")));
+            assert_eq!(incidencia_events(&fx), 0, "{code}");
+            set_settings(&fx.state.lock().unwrap(), true, "test");
+            run(&fx, &sidecar, true);
+            let received = sidecar.received.lock().unwrap().clone();
+            assert_eq!(received.len(), 2);
+            assert!(!incidencia(&received[1]), "{code}");
+        }
     }
 
     #[test]
@@ -675,17 +997,12 @@ mod tests {
         assert!(sidecar.received.lock().unwrap().is_empty());
     }
 
-    #[test]
-    fn sends_pending_anulacion_after_its_alta() {
-        let fx = fixture(1, true);
+    /// Anulación pendiente de la primera factura, con su XML exportado (`anulacion`).
+    fn void_pending(fx: &Fixture) -> String {
         let invoice_id = fx.invoices[0].clone();
         std::fs::create_dir_all(&fx.dir).unwrap();
         let path = fx.dir.join("anulacion.xml").to_string_lossy().to_string();
-        std::fs::write(
-            &path,
-            "<sfLR:RegFactuSistemaFacturacion>anulacion</sfLR:RegFactuSistemaFacturacion>",
-        )
-        .unwrap();
+        std::fs::write(&path, xml_with("anulacion")).unwrap();
         {
             let mut conn = fx.state.lock().unwrap();
             let hash = "E".repeat(64);
@@ -715,6 +1032,25 @@ mod tests {
             )
             .unwrap();
         }
+        invoice_id
+    }
+
+    fn invoice_status(fx: &Fixture, invoice_id: &str) -> String {
+        fx.state
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status FROM invoices WHERE id = ?1",
+                [invoice_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn sends_pending_anulacion_after_its_alta() {
+        let fx = fixture(1, true);
+        let invoice_id = void_pending(&fx);
         let sidecar = fake_sidecar(vec![aeat("accepted", None), aeat("accepted", None)]);
         let status = run(&fx, &sidecar, true);
         let received = sidecar.received.lock().unwrap().clone();
@@ -722,16 +1058,28 @@ mod tests {
         assert!(received[0].contains(&invoice_id), "primero el alta");
         assert!(received[1].contains("anulacion"));
         assert_eq!(status.pending, 0);
-        let invoice_status: String = fx
-            .state
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT status FROM invoices WHERE id = ?1",
-                [&invoice_id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(invoice_status, "Void");
+        assert_eq!(invoice_status(&fx, &invoice_id), "Void");
+    }
+
+    #[test]
+    fn anulacion_retry_after_failure_marks_incidencia_and_voids() {
+        let fx = fixture(1, true);
+        let invoice_id = void_pending(&fx);
+        let sidecar = fake_sidecar(vec![
+            aeat("accepted", None),
+            aeat("transport_error", None),
+            aeat("transport_error", None),
+            aeat("accepted", None),
+        ]);
+        run(&fx, &sidecar, true);
+        run(&fx, &sidecar, true);
+        let status = run(&fx, &sidecar, true);
+        let received = sidecar.received.lock().unwrap().clone();
+        assert_eq!(received.len(), 4);
+        assert!(!incidencia(&received[1]) && incidencia(&received[2]));
+        assert_eq!(registro(&received[1]), registro(&received[2]));
+        assert_eq!(received[2], received[3], "la copia marcada se reusa");
+        assert_eq!(status.pending, 0);
+        assert_eq!(invoice_status(&fx, &invoice_id), "Void");
     }
 }

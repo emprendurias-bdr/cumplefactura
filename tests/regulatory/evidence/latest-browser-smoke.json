@@ -1,6 +1,6 @@
 {
   "app": "CumpleFactura",
-  "generated_at": "2026-11-25T23:06:53.161Z",
+  "generated_at": "2026-11-29T16:32:30.610Z",
   "status": "passed",
   "url": "http://127.0.0.1:1421",
   "viewport": "1366x900",
@@ -26,9 +26,9 @@
       }
     }
   },
-  "screenshot_path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\browser-smoke-2026-11-25T23-06-42-562Z.png",
-  "latest_screenshot_path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-browser-smoke.png",
-  "server_log_path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\browser-smoke-vite-2026-11-25T23-06-42-562Z.log",
+  "screenshot_path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\browser-smoke-2026-11-29T16-32-20-127Z.png",
+  "latest_screenshot_path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-browser-smoke.png",
+  "server_log_path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\browser-smoke-vite-2026-11-29T16-32-20-127Z.log",
   "limits": [
     "Browser smoke uses a local Tauri invoke mock.",
     "It proves rendered UI workflow and visible limits only.",

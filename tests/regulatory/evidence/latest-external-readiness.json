@@ -1,20 +1,20 @@
 {
   "app": "CumpleFactura",
-  "generated_at": "2026-11-25T23:08:37.143Z",
+  "generated_at": "2026-11-29T16:34:53.126Z",
   "status": "blocked",
-  "gate_run_id": "20261126-010543",
+  "gate_run_id": "20261129-183115",
   "sections": [
     {
       "id": "tauri_desktop_e2e",
       "title": "Tauri desktop E2E",
-      "status": "blocked",
+      "status": "ready",
       "checks": [
         {
           "id": "tauri_release_exe_exists",
           "ok": true,
           "required": true,
           "detail": "Release executable must exist before desktop E2E can run.",
-          "evidence": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\_target\\release\\cumplefactura.exe"
+          "evidence": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\_target_rc\\release\\cumplefactura.exe"
         },
         {
           "id": "tauri_driver_available",
@@ -36,18 +36,13 @@
         },
         {
           "id": "tauri_desktop_e2e_evidence_passed",
-          "ok": false,
+          "ok": true,
           "required": true,
           "detail": "Latest Tauri desktop E2E verifier evidence must be present and passed.",
-          "evidence": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-tauri-desktop-e2e.json"
+          "evidence": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-tauri-desktop-e2e.json"
         }
       ],
-      "blockers": [
-        {
-          "id": "tauri_desktop_e2e_evidence_passed",
-          "detail": "Latest Tauri desktop E2E verifier evidence must be present and passed."
-        }
-      ],
+      "blockers": [],
       "warnings": []
     },
     {
@@ -60,14 +55,14 @@
           "ok": true,
           "required": true,
           "detail": "cumplefactura-sidecar must be built next to the release executable (cargo build --workspace --release).",
-          "evidence": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\_target\\release\\cumplefactura-sidecar.exe"
+          "evidence": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\_target_rc\\release\\cumplefactura-sidecar.exe"
         },
         {
           "id": "sidecar_smoke_passed",
           "ok": true,
           "required": true,
           "detail": "Latest sidecar smoke (handshake, HMAC, fail-closed, exit on stdin close) must have passed.",
-          "evidence": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-sidecar-smoke.json"
+          "evidence": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-sidecar-smoke.json"
         }
       ],
       "blockers": [],
@@ -144,7 +139,7 @@
           "required": true,
           "detail": "External AEAT VERI*FACTU acceptance must be recorded through the validated redacted manifest intake.",
           "evidence": {
-            "latest_external_acceptance": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-external-acceptance-evidence.json",
+            "latest_external_acceptance": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-external-acceptance-evidence.json",
             "latest_status": "not_provided"
           }
         }
@@ -163,11 +158,6 @@
     }
   ],
   "blockers": [
-    {
-      "section": "tauri_desktop_e2e",
-      "id": "tauri_desktop_e2e_evidence_passed",
-      "detail": "Latest Tauri desktop E2E verifier evidence must be present and passed."
-    },
     {
       "section": "certificate",
       "id": "certificate_ref_valid",

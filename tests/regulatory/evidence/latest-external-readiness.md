@@ -1,22 +1,21 @@
 # CumpleFactura external readiness
 
-- Generated: 2026-11-25T23:08:37.143Z
+- Generated: 2026-11-29T16:34:53.126Z
 - Status: blocked
-- Blockers: 7
+- Blockers: 6
 - Warnings: 0
 
 ## Sections
 
 | Section | Status | Blockers |
 |---|---:|---:|
-| Tauri desktop E2E | blocked | 1 |
+| Tauri desktop E2E | ready | 0 |
 | VERI*FACTU sidecar | ready | 0 |
 | Certificate in local vault | blocked | 4 |
 | Real VERI*FACTU submission | blocked | 2 |
 
 ## Blockers
 
-- tauri_desktop_e2e: tauri_desktop_e2e_evidence_passed - Latest Tauri desktop E2E verifier evidence must be present and passed.
 - certificate: certificate_ref_valid - CUMPLEFACTURA_EXTERNAL_CERT_REF must use vault://certs/<id> with [A-Za-z0-9_-].
 - certificate: vault_dir_exists - CUMPLEFACTURA_CERT_VAULT_DIR must point to the local vault directory (the app defaults to <app data>/certs).
 - certificate: vault_certificate_file_exists - Vault must contain <id>.p12 or <id>.pfx for the certificate ref.

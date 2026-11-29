@@ -1,11 +1,11 @@
 {
   "app": "CumpleFactura",
   "artifacts": {
-    "audit": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-core-e2e-audit.json",
-    "csv": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-core-e2e-invoices.csv",
-    "json": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-core-e2e-invoice.json",
-    "pdf": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-core-e2e-invoice.pdf",
-    "xml": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\g2\\tests\\regulatory\\evidence\\latest-core-e2e-verifactu.xml"
+    "audit": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-audit.json",
+    "csv": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-invoices.csv",
+    "json": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-invoice.json",
+    "pdf": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-invoice.pdf",
+    "xml": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-verifactu.xml"
   },
   "checks": {
     "aeat_hash_len": 64,
@@ -14,7 +14,7 @@
     "csv_export_created": true,
     "draft_persisted": true,
     "fiscal_chain_valid": true,
-    "fiscal_export_id": "c4d56712-8e56-40eb-9f50-1e125e4858ef",
+    "fiscal_export_id": "ad5ad490-6220-4779-9a08-4066de398817",
     "fiscal_records": 1,
     "invoice_series_preview": "VENDI202607",
     "issued_invoice_persisted": true,
@@ -24,11 +24,11 @@
     "sqlite_real": true,
     "submission_mode": "verifactu_unsigned_mtls",
     "transmission_status": "not_submitted",
-    "xml_sha256": "BE1AD8413AA57A958D29736A05FE4BC2D99278C276803A74249FB4AB34BDD672",
+    "xml_sha256": "C7C71F0279E83897AF0ECC4E8EDE84C84B9D692BBDFB2F865C1B0246328A99E9",
     "xml_xsd_validated": true
   },
   "flow": "SQLite real -> company/customer -> draft -> reserved sequence -> issued invoice -> AEAT hash -> audit/fiscal chain -> VERI*FACTU XML XSD -> PDF/JSON/CSV/audit export -> xml_exported (unsigned VERI*FACTU, ready for sidecar)",
-  "generated_at": "2026-11-25T23:06:41.548306900+00:00",
+  "generated_at": "2026-11-29T16:32:19.193041800+00:00",
   "limits": [
     "Core E2E uses in-memory SQLite and local files.",
     "It exercises Rust domain/db/services, not the Tauri window event loop.",

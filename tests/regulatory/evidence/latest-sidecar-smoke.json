@@ -1,8 +1,8 @@
 {
   "app": "CumpleFactura",
-  "generated_at": "2026-11-25T23:06:22.928Z",
+  "generated_at": "2026-11-29T16:31:51.755Z",
   "status": "passed",
-  "binary": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\_target\\release\\cumplefactura-sidecar.exe",
+  "binary": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\_target_rc\\release\\cumplefactura-sidecar.exe",
   "external_call_performed": false,
   "checks": {
     "handshake_port_reported": true,

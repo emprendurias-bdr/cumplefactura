@@ -1,9 +1,9 @@
 {
   "app": "CumpleFactura",
-  "generated_at": "2026-11-29T16:32:32.008Z",
+  "generated_at": "2026-11-29T17:13:52.644Z",
   "status": "not_provided",
   "validation_status": "passed",
-  "gate_run_id": "20261129-183115",
+  "gate_run_id": "20261129-191259",
   "manifest_env": "CUMPLEFACTURA_EXTERNAL_ACCEPTANCE_MANIFEST",
   "manifest_path": null,
   "fixture_template": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\fixtures\\external-acceptance-manifest.example.json",

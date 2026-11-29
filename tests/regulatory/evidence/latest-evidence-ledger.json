@@ -1,9 +1,9 @@
 {
   "app": "CumpleFactura",
-  "generated_at": "2026-11-29T16:34:53.578Z",
+  "generated_at": "2026-11-29T17:14:49.928Z",
   "status": "passed",
-  "gate_run_id": "20261129-183115",
-  "rows": 36,
+  "gate_run_id": "20261129-191259",
+  "rows": 39,
   "rules": [
     "Every matrix row must keep promise, local source, executable evidence and live limit.",
     "Critical local normative sources are hashed from C:\\03 LEGISLACION\\legislacion_icac_revision.",
@@ -182,88 +182,109 @@
       "index": 24,
       "promise": "AEAT response stored as submission evidence",
       "source": "SQLite migration `009_verifactu_submissions.sql`; `src-tauri/src/db/fiscal.rs`",
-      "evidence": "`db::tests::fiscal_export_and_aeat_submission_are_recorded_once`; UI invokes `verifactu_submit`",
-      "limit": "CSV and states are stored locally; a unique index refuses a second acceptance of the same XML; TiempoEsperaEnvio is shown, not enforced"
+      "evidence": "`db::tests::fiscal_export_and_aeat_submission_are_recorded_once`; `services::remision::tests::*` (S4 queue)",
+      "limit": "CSV and states are stored locally; a unique index refuses a second acceptance of the same XML; TiempoEsperaEnvio enforced by the remision queue (Orden HAC/1177/2024 art. 16.2)"
     },
     {
       "index": 25,
+      "promise": "QR tributario and VERI*FACTU legend on the invoice PDF",
+      "source": "RD 1619/2012 art. 6.5; Orden HAC/1177/2024 arts. 20-21; AEAT QR specification v0.5.0 (10/12/2025) sections 3-6; `docs/legal/REQUISITOS_SIF.md`; `src-tauri/src/services/qr.rs`; `src-tauri/src/services/pdf.rs`",
+      "evidence": "`cargo test`; `services::qr::tests::*`; `services::pdf::tests::qr_is_top_left_with_label_legend_and_size_in_range`; `services::pdf::tests::qr_texts_are_not_smaller_than_any_invoice_data`",
+      "limit": "URL, 4 parameters in order, UTF-8 URL encoding, error level M, 32 mm symbol inside 40 mm with quiet zone, QR top-left once, `QR tributario:` and legend at 12 pt (not smaller than invoice data) checked against the AEAT specification v0.5.0; the QR environment follows the submission environment (last submission of the invoice, else `effective_endpoint`); `numserie`/`importe` length limits are not validated at issue time (open question in PR #20); the legend is printed even when the invoice was never submitted"
+    },
+    {
+      "index": 26,
+      "promise": "Recapitulative invoices omit FechaOperacion (decision D5)",
+      "source": "RD 1619/2012 arts. 6.1.i and 13; `src-tauri/resources/xsd/verifactu/SuministroInformacion.xsd` (`FechaOperacion` minOccurs=0); AEAT Validaciones y errores v1.2.2; `docs/legal/REQUISITOS_SIF.md`",
+      "evidence": "`cargo test`; `db::commercial_documents::tests::recapitulative_has_no_fecha_operacion_notes_per_note_and_pending_prices`",
+      "limit": "Omission is valid by schema and AEAT validations (tax-rate checks fall back to the issue date); the AEAT developer FAQ v1.3 does not address recapitulative invoices, so the AEAT preference is unconfirmed; delivery-note dates are printed on the PDF lines"
+    },
+    {
+      "index": 27,
+      "promise": "SIF requirements review and draft responsible declaration",
+      "source": "RD 1007/2023 arts. 8, 13 and 16; Orden HAC/1177/2024 arts. 3 and 15; `docs/legal/REQUISITOS_SIF.md`; `docs/legal/DECLARACION_RESPONSABLE_SIF.md`",
+      "evidence": "`npm run validate:evidence-matrix`; gate step `evidence_matrix`",
+      "limit": "Paper review only; the declaration is an unsigned draft without manufacturer data, it is not shown in the app yet (task L2) and must not be signed while submission is manual"
+    },
+    {
+      "index": 28,
       "promise": "Fiscal UI command contract",
       "source": "`MODULE_CONTRACT.md`; `src-tauri/src/lib.rs`; matrix rows above",
       "evidence": "`npm run validate:ui-contract`; gate step `ui_contract`; every invoked command is registered and every registered command is invoked",
       "limit": "Static UI contract only; interaction is covered by browser smoke and desktop E2E"
     },
     {
-      "index": 26,
+      "index": 29,
       "promise": "Regulatory evidence matrix quality gate",
       "source": "`REGULATORY_EVIDENCE_MATRIX.md`; `MODULE_CONTRACT.md`",
       "evidence": "`npm run validate:evidence-matrix`; gate step `evidence_matrix`; `tools/verify-regulatory-evidence.mjs`",
       "limit": "Completeness/shape check only; it does not prove legal sufficiency"
     },
     {
-      "index": 27,
+      "index": 30,
       "promise": "Evidence ledger with SHA256",
       "source": "`REGULATORY_EVIDENCE_MATRIX.md`; critical local sources in `C:\\03 LEGISLACION\\legislacion_icac_revision\\AEAT\\FACTURACION Y SIF\\`; generated evidence in `tests/regulatory/evidence/`",
       "evidence": "`npm run validate:evidence-ledger`; gate step `evidence_ledger`; `tools/verify-evidence-ledger.mjs`; evidence `tests/regulatory/evidence/latest-evidence-ledger.json`",
       "limit": "Hash ledger proves local traceability of files/logs only; it is not certification, homologation or external AEAT acceptance"
     },
     {
-      "index": 28,
+      "index": 31,
       "promise": "External acceptance evidence intake",
       "source": "`MODULE_CONTRACT.md`; fixture `tests/regulatory/fixtures/external-acceptance-manifest.example.json`; local AEAT VERI*FACTU sources",
       "evidence": "`npm run validate:external-acceptance`; gate step `external_acceptance`; `tools/verify-external-acceptance-evidence.mjs`; evidence `tests/regulatory/evidence/latest-external-acceptance-evidence.json`",
       "limit": "Validates redacted manifest and hashes referenced artifacts only; default state is `not_provided`, no AEAT call or certification"
     },
     {
-      "index": 29,
+      "index": 32,
       "promise": "External readiness audit",
       "source": "`MODULE_CONTRACT.md`; `sidecar/ARQUITECTURA.md`; runtime flag contracts in Rust services",
       "evidence": "`npm run validate:external-readiness`; gate step `external_readiness`; `tools/verify-external-readiness.mjs`; evidence `tests/regulatory/evidence/latest-external-readiness.json`",
       "limit": "Reports ready/blocked status only; performs no network call, no certificate parsing, no AEAT submission and no homologation"
     },
     {
-      "index": 30,
+      "index": 33,
       "promise": "Core E2E real fiscal workflow",
       "source": "`MODULE_CONTRACT.md`; `src-tauri/src/core_e2e.rs`; AEAT XSD assets",
       "evidence": "`npm run validate:core-e2e`; gate step `core_e2e`; evidence `tests/regulatory/evidence/latest-core-e2e.json`; XML/PDF/JSON/CSV/audit artifacts in `tests/regulatory/evidence/`",
       "limit": "In-memory SQLite/local files only; no Tauri window loop, no sidecar, no certificate, no AEAT call, CSV retrieval or external acceptance"
     },
     {
-      "index": 31,
+      "index": 34,
       "promise": "Browser smoke fiscal workflow",
       "source": "`MODULE_CONTRACT.md`; `src/useCumpleFactura.ts`; matrix rows above",
       "evidence": "`npm run validate:browser-smoke`; gate step `browser_smoke`; `tools/verify-browser-smoke.mjs`; evidence `tests/regulatory/evidence/latest-browser-smoke.json`",
       "limit": "Uses local Tauri invoke mock; proves rendered workflow/limits, not Rust execution or AEAT acceptance"
     },
     {
-      "index": 32,
+      "index": 35,
       "promise": "Secret scan gate",
       "source": "`MODULE_CONTRACT.md`; local secret handling policy",
       "evidence": "`npm run validate:secret-scan`; gate step `secret_scan`; `tools/verify-secret-scan.mjs`; evidence `tests/regulatory/evidence/latest-secret-scan.json`",
       "limit": "High-confidence local scan only; reports paths/rules, never matched values"
     },
     {
-      "index": 33,
+      "index": 36,
       "promise": "Desktop Tauri E2E evidence",
       "source": "`MODULE_CONTRACT.md`; `tools/verify-tauri-desktop-e2e.mjs`; `package.json` dev toolchain",
       "evidence": "`npm run validate:tauri-desktop-e2e`; gate step `tauri_desktop_e2e`; evidence `tests/regulatory/evidence/latest-tauri-desktop-e2e.json`; release exe + platform WebDriver checks; real mode ends with a sidecar preflight",
       "limit": "Gate runs real WebDriver mode; standalone default remains preflight unless env flag is set"
     },
     {
-      "index": 34,
+      "index": 37,
       "promise": "Desktop app buildable",
       "source": "Tauri/Vite/Rust project files",
       "evidence": "`npm run build`; `npm run tauri:build`",
       "limit": "Windows build currently validated"
     },
     {
-      "index": 35,
+      "index": 38,
       "promise": "Local JSON/CSV/audit exports",
       "source": "`MODULE_CONTRACT.md`; `src-tauri/src/services/export.rs`",
       "evidence": "`cargo test`; `services::export::*`; `services::export::tests::writes_fiscal_audit_json_with_chain_verification`; UI invokes `invoice_export_json`, `invoice_export_csv`, `fiscal_audit_export`; `npm run validate:ui-contract`; `npm run validate:browser-smoke`",
       "limit": "JSON/CSV/audit are local evidence; audit export includes local chain verification, CSV/audit filters accepted but MVP exports all rows"
     },
     {
-      "index": 36,
+      "index": 39,
       "promise": "Restore backup keeps a safety copy and rolls back on failure",
       "source": "`MODULE_CONTRACT.md`; `src-tauri/src/db/backup.rs`; `src-tauri/src/services/export.rs`",
       "evidence": "`cargo test`; `db::backup::tests::restores_backup_and_keeps_safety_copy`; `db::backup::tests::rolls_back_when_restored_chain_is_invalid`; `db::backup::tests::rejects_invalid_sources_before_touching_the_database`; UI invokes `backup_restore`; `npm run validate:ui-contract`",
@@ -320,15 +341,15 @@
         "id": "matrix",
         "role": "repo artifact matrix",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\REGULATORY_EVIDENCE_MATRIX.md",
-        "bytes": 17683,
-        "sha256": "6b5c9a495db7f0cb82771722996be5ef681acdee8e4b192b0c8f2016c2918682"
+        "bytes": 20670,
+        "sha256": "f9943ea102c010d33a197f9a252292d7a812853b1d2d4ccee314fdc3a3c1a917"
       },
       {
         "id": "module_contract",
         "role": "repo artifact module_contract",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\MODULE_CONTRACT.md",
-        "bytes": 24281,
-        "sha256": "072f6d3ca6b30bbabd0c44c1784c953bb991a5c23fe3d8092f7cb117762c711b"
+        "bytes": 24931,
+        "sha256": "c9bf95677c6b85db86836d8be57abbdfa119d1b38a2af60e8484ded08a0a99d3"
       },
       {
         "id": "test_plan",
@@ -369,8 +390,8 @@
         "id": "browser_smoke_verifier",
         "role": "repo artifact browser_smoke_verifier",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tools\\verify-browser-smoke.mjs",
-        "bytes": 19227,
-        "sha256": "70151f32cf4ced91edd15b61e5f393389f016fdf4cfb49bfb6ad8b95db523eae"
+        "bytes": 19437,
+        "sha256": "eaa5eb811e47e012dab6a45209a11c71fcb33c55d786504bb14eb024bf2e6b29"
       },
       {
         "id": "secret_scan_verifier",
@@ -384,7 +405,7 @@
         "role": "repo artifact tauri_desktop_e2e_verifier",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tools\\verify-tauri-desktop-e2e.mjs",
         "bytes": 12714,
-        "sha256": "a880be4d16c74b9b0e21462f48e7b928e506f52e4259650e085c2928cabddf36"
+        "sha256": "ffeb64663e6737e1095be10faaff4daf4b99e2bc43ab44e92bcb39fb2ac2e60e"
       },
       {
         "id": "ledger_verifier",
@@ -425,8 +446,8 @@
         "id": "sidecar_architecture",
         "role": "repo artifact sidecar_architecture",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\sidecar\\ARQUITECTURA.md",
-        "bytes": 20415,
-        "sha256": "a154dc454407f7f3fb58747997801ec28007b3afc745bd41b58fc0eb23d967a4"
+        "bytes": 20874,
+        "sha256": "8b56849450eb459e787c148d75e58988e3b4eed456b4c615a6429a0828216c1b"
       },
       {
         "id": "external_acceptance_verifier",
@@ -439,15 +460,15 @@
         "id": "external_readiness_verifier",
         "role": "repo artifact external_readiness_verifier",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tools\\verify-external-readiness.mjs",
-        "bytes": 8671,
-        "sha256": "30b729012fe86a85192bc377cd461e381eef9bcf65f15feb707bd11fe943dcfc"
+        "bytes": 8735,
+        "sha256": "a7e4544b63fae968a2f972846fe175b20117d624cf6b241e0edc765dda806e44"
       },
       {
         "id": "core_e2e_test",
         "role": "repo artifact core_e2e_test",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\src-tauri\\src\\core_e2e.rs",
-        "bytes": 12459,
-        "sha256": "19447478ff711ff779e5076f78eb06fd472f37a1326b855e8dea06944a39b2a5"
+        "bytes": 11698,
+        "sha256": "60ccdd89279cd7906235739259d518be7f9d1d73ac0297305eb64f3f102f9393"
       },
       {
         "id": "verifactu_fixture",
@@ -477,224 +498,224 @@
         "role": "evidence artifact latest_core_e2e_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e.json",
         "bytes": 2141,
-        "sha256": "b0a4befa9ce674f635ca56b979e8d9fada83ce0abc075a8e7d88168629eb58c9"
+        "sha256": "0b0304e9fe40cc2b3935a5d63257a2b62af2c61a1d1d5657d8057efef44d8f52"
       },
       {
         "id": "latest_core_e2e_xml",
         "role": "evidence artifact latest_core_e2e_xml",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-verifactu.xml",
-        "bytes": 2921,
-        "sha256": "c7c71f0279e83897af0ecc4e8ede84c84b9d692bbdfb2f865c1b0246328a99e9"
+        "bytes": 2923,
+        "sha256": "8a7bc571b3884d055a1ea70913a564f6cf5fbec874a4587121b05b74f505ff08"
       },
       {
         "id": "latest_core_e2e_pdf",
         "role": "evidence artifact latest_core_e2e_pdf",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-invoice.pdf",
-        "bytes": 34731,
-        "sha256": "da1acbc58cc7ad8f750a4ad18a5a284dd513d0dc624a15dc09fdff5f2a3aec02"
+        "bytes": 33662,
+        "sha256": "7771505d5d47c298f2ca3cd2f3ae57243841dec1da6d2f1b3b3baffea714d22e"
       },
       {
         "id": "latest_core_e2e_invoice_json",
         "role": "evidence artifact latest_core_e2e_invoice_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-invoice.json",
-        "bytes": 1409,
-        "sha256": "194a652487bc6d292f8caaf9fe669ae0fb7420407465fb37a99f17c86530321f"
+        "bytes": 1675,
+        "sha256": "01526cba0746a46d35aab8b6e63587c5f038fb0484e2c6cd0c25e962d3de4162"
       },
       {
         "id": "latest_core_e2e_invoices_csv",
         "role": "evidence artifact latest_core_e2e_invoices_csv",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-invoices.csv",
-        "bytes": 608,
-        "sha256": "fa983d1766b1f09924925de073455c4939955edbb4169d37f7b43ac0c8ac4329"
+        "bytes": 428,
+        "sha256": "058989d0aa91fae9ee4f7ca7f92d2c1d071be339a038ed8282c0b6bb36f6ed8e"
       },
       {
         "id": "latest_core_e2e_audit_json",
         "role": "evidence artifact latest_core_e2e_audit_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-core-e2e-audit.json",
-        "bytes": 2974,
-        "sha256": "c96d8d2786a4fea082bde3a71b787b6df99b2017c5da68023939b7c3a00bd898"
+        "bytes": 2840,
+        "sha256": "aaf3d5bf2a526a8e26bdfd4aae216e605f5586947a8f238f4000fd799e5c865b"
       },
       {
         "id": "latest_browser_smoke_json",
         "role": "evidence artifact latest_browser_smoke_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-browser-smoke.json",
         "bytes": 1926,
-        "sha256": "fe396ff53a71c9ff87178dd8ff9f27de382c6220e1d54ff49cceddde9eb38437"
+        "sha256": "7940f62ebe5ffd70047a78826027719eb09d45bb5b99e922c14d3a04462d0289"
       },
       {
         "id": "latest_browser_smoke_png",
         "role": "evidence artifact latest_browser_smoke_png",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-browser-smoke.png",
-        "bytes": 237233,
-        "sha256": "7f41bfca6871d3a1afa9220f48abd9d0b82859467d3a1fc2f470f045ffd766af"
+        "bytes": 279143,
+        "sha256": "d8cf1f64aa7149e77f62250c3aa4d79e33cfeebd0badc8cb8b41ff466b9e3cdc"
       },
       {
         "id": "latest_secret_scan_json",
         "role": "evidence artifact latest_secret_scan_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-secret-scan.json",
         "bytes": 463,
-        "sha256": "6f189945498168025e24c799855bfc86db9b9222d698a8e48ddc523e24a00457"
+        "sha256": "9bcb06816bd0a1faf9f534d59c976868d346db02dda805bd14111f860191c898"
       },
       {
         "id": "latest_secret_scan_md",
         "role": "evidence artifact latest_secret_scan_md",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-secret-scan.md",
         "bytes": 421,
-        "sha256": "c1a1c676c365a1c86255f186047b96a48f4ee3af468bc20c13f8b94b4f602831"
+        "sha256": "fca7dce305a1ef7b4043d744cc2f924fa6b6d308fe23d314b71f33246466caaf"
       },
       {
         "id": "latest_tauri_desktop_e2e_json",
         "role": "evidence artifact latest_tauri_desktop_e2e_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-tauri-desktop-e2e.json",
         "bytes": 1763,
-        "sha256": "3d3136fddc87a9b00ebb77a9b137683c2dd3db8fa5bf9999a503f3acecb26ec0"
+        "sha256": "fde697b6df80f01b4d001617ce65b44a36138f04ad28009b6238ac51ca9b58bd"
       },
       {
         "id": "latest_tauri_desktop_e2e_md",
         "role": "evidence artifact latest_tauri_desktop_e2e_md",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-tauri-desktop-e2e.md",
         "bytes": 852,
-        "sha256": "acad801aac1ecb73085c3507962438fa0c42ebf9b3e6c5f13b2071bddd2051ff"
+        "sha256": "d9ae82059e2da35d49a0212191d6b0a3542a42f2a3a1351b249f207b18b3f230"
       },
       {
         "id": "latest_external_acceptance_json",
         "role": "evidence artifact latest_external_acceptance_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-external-acceptance-evidence.json",
         "bytes": 1011,
-        "sha256": "a9b760ae782c879c494c82df4e5f84fa2cf486ebaf88c28e4aed66470bf8a6dd"
+        "sha256": "f88474c793d64f4811777b3354d947776e093327921c88fd0b51a77f254cb2da"
       },
       {
         "id": "latest_external_acceptance_md",
         "role": "evidence artifact latest_external_acceptance_md",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-external-acceptance-evidence.md",
         "bytes": 638,
-        "sha256": "3cfdd6418f0c68ce433b1409b28a94f75291ebef4f7b2f039e76f54af9bcacf5"
+        "sha256": "9ee8ec434fec065ba6fa549689b2f480ffce151f41469bbe5a26ee847d230f91"
       },
       {
         "id": "latest_sidecar_smoke_json",
         "role": "evidence artifact latest_sidecar_smoke_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-sidecar-smoke.json",
         "bytes": 920,
-        "sha256": "b2727c3642dca0df079f1f19f3bc1ba42fc8ef793ff0b1c896ec058a4d5c9f87"
+        "sha256": "8e0f8a357f0a761e59fe600ea744cc8374e46f97ac3a975726127ad6c866b46a"
       },
       {
         "id": "latest_sidecar_smoke_md",
         "role": "evidence artifact latest_sidecar_smoke_md",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-sidecar-smoke.md",
         "bytes": 769,
-        "sha256": "243ba51465fdb4281caf7d3c0c753579210750d2b010afc21dfacf12c4ce8b8a"
+        "sha256": "0950a4a964fc42285092d4688fc5eb3027a1a839c152c59f15527d180f988c81"
       },
       {
         "id": "latest_external_readiness_json",
         "role": "evidence artifact latest_external_readiness_json",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-external-readiness.json",
-        "bytes": 7803,
-        "sha256": "8259c746c42224e485b5b501d9a9c39e9f923d6fa9a6867c2930f1fd3f964d8a"
+        "bytes": 7867,
+        "sha256": "04192d57c7e21280d0e68d53451da3a8f1bd566ecd3c8f97ebee79fbda9a0f82"
       },
       {
         "id": "latest_external_readiness_md",
         "role": "evidence artifact latest_external_readiness_md",
         "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\latest-external-readiness.md",
-        "bytes": 1636,
-        "sha256": "ea7ec1832bc07a6672c0ff0766c975854b75dec05ab25026aca186384169f24a"
+        "bytes": 1700,
+        "sha256": "ebaa6b46b755bb2f627419f7a2c53aaec15cc3c316c99ff155be865b4ffbbb96"
       }
     ],
     "gate_logs": [
       {
-        "id": "20261129-183115-browser_smoke",
-        "role": "gate log 20261129-183115-browser_smoke.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-browser_smoke.log",
+        "id": "20261129-191259-browser_smoke",
+        "role": "gate log 20261129-191259-browser_smoke.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-browser_smoke.log",
         "bytes": 708,
         "sha256": "104060b4a9a1377b905300bd36934ccd84bdad189976a53d71e409d0c5ebbdd6"
       },
       {
-        "id": "20261129-183115-cargo_test",
-        "role": "gate log 20261129-183115-cargo_test.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-cargo_test.log",
-        "bytes": 28434,
-        "sha256": "38649a93656ca56a235af132504ba5a47da7a6d1efd0e4abc0f5564bd3451866"
+        "id": "20261129-191259-cargo_test",
+        "role": "gate log 20261129-191259-cargo_test.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-cargo_test.log",
+        "bytes": 43310,
+        "sha256": "fdd12d377f30f228d568d84185d076c337c97876808d7f2f885a54e5b6699e2c"
       },
       {
-        "id": "20261129-183115-core_e2e",
-        "role": "gate log 20261129-183115-core_e2e.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-core_e2e.log",
+        "id": "20261129-191259-core_e2e",
+        "role": "gate log 20261129-191259-core_e2e.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-core_e2e.log",
         "bytes": 2640,
-        "sha256": "966d08eb4baa0a6e12084025d30f3b57fde73076eb555cc35a503df3277301d2"
+        "sha256": "051a40b425392b15d22317d7256cdb199e07ef1f03e15ba461c28496ca20004a"
       },
       {
-        "id": "20261129-183115-evidence_matrix",
-        "role": "gate log 20261129-183115-evidence_matrix.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-evidence_matrix.log",
+        "id": "20261129-191259-evidence_matrix",
+        "role": "gate log 20261129-191259-evidence_matrix.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-evidence_matrix.log",
         "bytes": 346,
-        "sha256": "2b445093a5a68587f74d32694bb09c0983df2689f246fce492f0d45c8d75bf98"
+        "sha256": "a1ebea688d927097c8e24fc0c475b06518b75cabde0bf6831b652e9b60e29ca6"
       },
       {
-        "id": "20261129-183115-external_acceptance",
-        "role": "gate log 20261129-183115-external_acceptance.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-external_acceptance.log",
+        "id": "20261129-191259-external_acceptance",
+        "role": "gate log 20261129-191259-external_acceptance.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-external_acceptance.log",
         "bytes": 878,
         "sha256": "336c8bd492e4b02d9827c47c46ad2c24bf6aa9b70e1d26a045489472083b8f4d"
       },
       {
-        "id": "20261129-183115-external_readiness",
-        "role": "gate log 20261129-183115-external_readiness.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-external_readiness.log",
+        "id": "20261129-191259-external_readiness",
+        "role": "gate log 20261129-191259-external_readiness.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-external_readiness.log",
         "bytes": 772,
         "sha256": "dc658a075162fa18eb784fb3fba335f00af1866c070c3cefceddf743e192e12c"
       },
       {
-        "id": "20261129-183115-npm_build",
-        "role": "gate log 20261129-183115-npm_build.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-npm_build.log",
+        "id": "20261129-191259-npm_build",
+        "role": "gate log 20261129-191259-npm_build.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-npm_build.log",
         "bytes": 1960,
-        "sha256": "5ac3c4894c1879e3ae696bc72b23e40d30c4cec96f77c4c2dd88cb722e0a096c"
+        "sha256": "4b7642a6e4b929b3557dc347f19a0a927aef8c48ca4d3055f6f0c104534407bc"
       },
       {
-        "id": "20261129-183115-secret_scan",
-        "role": "gate log 20261129-183115-secret_scan.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-secret_scan.log",
+        "id": "20261129-191259-secret_scan",
+        "role": "gate log 20261129-191259-secret_scan.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-secret_scan.log",
         "bytes": 642,
         "sha256": "fc13c3410cdaede26ba8ba14777710ed462f7edf5142aa4fca5fc2f0d4631de3"
       },
       {
-        "id": "20261129-183115-sidecar_build",
-        "role": "gate log 20261129-183115-sidecar_build.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-sidecar_build.log",
-        "bytes": 2394,
-        "sha256": "4a5726b34235b75ae9ffe545accfe907f3f6c98af62412ac11c4d0b42410796f"
+        "id": "20261129-191259-sidecar_build",
+        "role": "gate log 20261129-191259-sidecar_build.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-sidecar_build.log",
+        "bytes": 578,
+        "sha256": "4d31d43ac02e369fb1a8629ddfc090811bff33fd32b66c5ce6b7a8ca363abd6b"
       },
       {
-        "id": "20261129-183115-sidecar_smoke",
-        "role": "gate log 20261129-183115-sidecar_smoke.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-sidecar_smoke.log",
+        "id": "20261129-191259-sidecar_smoke",
+        "role": "gate log 20261129-191259-sidecar_smoke.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-sidecar_smoke.log",
         "bytes": 662,
         "sha256": "9a5d5497b924832518e418d84e2cea5516caa142d70f04cf6ef0dfa9dee37e74"
       },
       {
-        "id": "20261129-183115-tauri_build",
-        "role": "gate log 20261129-183115-tauri_build.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-tauri_build.log",
-        "bytes": 19910,
-        "sha256": "8c0c0fb9f935cf34fb40df349f1b2883afff9363cffe44b3d480bb7ac3eee554"
+        "id": "20261129-191259-tauri_build",
+        "role": "gate log 20261129-191259-tauri_build.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-tauri_build.log",
+        "bytes": 3360,
+        "sha256": "faa6fcc8b1963009d562f400d4364d7cf5c24414b2085202c3254f6151df1a88"
       },
       {
-        "id": "20261129-183115-tauri_desktop_e2e",
-        "role": "gate log 20261129-183115-tauri_desktop_e2e.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-tauri_desktop_e2e.log",
+        "id": "20261129-191259-tauri_desktop_e2e",
+        "role": "gate log 20261129-191259-tauri_desktop_e2e.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-tauri_desktop_e2e.log",
         "bytes": 702,
         "sha256": "66ff17cbace6891ce1b1d6cac5f0bf0a34700ddc786243ae406df4dfbedec3f4"
       },
       {
-        "id": "20261129-183115-ui_contract",
-        "role": "gate log 20261129-183115-ui_contract.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-ui_contract.log",
-        "bytes": 52418,
-        "sha256": "d54e0372752da85c52b887943bda2b73435ec52d9ad595dedfcb739abc9fc458"
+        "id": "20261129-191259-ui_contract",
+        "role": "gate log 20261129-191259-ui_contract.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-ui_contract.log",
+        "bytes": 57422,
+        "sha256": "2f55936761257a1e9ae57d97907d449ce24d8facd1be907cf0a736149617a874"
       },
       {
-        "id": "20261129-183115-verifactu_xsd_fixture",
-        "role": "gate log 20261129-183115-verifactu_xsd_fixture.log",
-        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-verifactu_xsd_fixture.log",
+        "id": "20261129-191259-verifactu_xsd_fixture",
+        "role": "gate log 20261129-191259-verifactu_xsd_fixture.log",
+        "path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-verifactu_xsd_fixture.log",
         "bytes": 706,
         "sha256": "e34097aa17fec64f47cd23c0605ae0dd3a03a13363920f03c6e23c8675c66b42"
       }

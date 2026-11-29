@@ -1,3 +1,2 @@
-id,company_id,customer_id,fiscal_year,series,number,kind,status,total_cents,fiscal_hash,created_at,issued_at
-"be27af47-de95-47c5-a8ac-bf9c3baa0f82","a13f0592-3a84-4216-be65-f1462258bab1","1fb20c25-91ae-4b0b-8a27-45353c90f5b8",2026,"VENDI2026",7,"Complete","Issued",12100,"BD0EFD5006EFE8DCBDDF5041AB764C3BB967C7C3E95D2A07450DBD2856EC43A9","2026-11-29T16:32:18.813352700+00:00","2026-05-31T10:00:00+02:00"
-"87a253fb-c9bb-4249-a382-90e477e51612","a13f0592-3a84-4216-be65-f1462258bab1","1fb20c25-91ae-4b0b-8a27-45353c90f5b8",2026,"VENDI2026",,"Complete","Draft",12100,"","2026-11-29T16:32:18.813194300+00:00",""
+id,company_id,customer_id,fiscal_year,series,number,kind,status,total_cents,fiscal_hash,created_at,issued_at,num_serie
+"6579dfd0-0620-4430-91e1-68aab75e008d","25b69390-daa4-47ae-9e31-1e0bc100f60f","25d3e29e-bc8d-453b-ae77-91695870437d",2026,"VENDI2026",7,"Complete","Issued",12100,"F65599E055451DA64BEDC103313CBE1E1BFE55C99A4C3A6F40E8EBA859F6F260","2026-11-29T17:13:41.230136200+00:00","2026-05-31T10:00:00+02:00","VENDI202607"

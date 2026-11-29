@@ -1,6 +1,6 @@
 {
   "app": "CumpleFactura",
-  "generated_at": "2026-11-29T16:34:41.598Z",
+  "generated_at": "2026-11-29T17:14:36.735Z",
   "status": "passed",
   "mode": "real",
   "release_exe": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\_target_rc\\release\\cumplefactura.exe",
@@ -27,7 +27,7 @@
     "It executes local UI events that call real Rust/Tauri commands for company, customer, draft, issue, VERI*FACTU XML export and a sidecar preflight that launches the real sidecar process.",
     "It performs no AEAT call and uses no secrets."
   ],
-  "driver_log_tail": "[1795970083.810][WARNING]: This version of Microsoft Edge WebDriver has not been tested with Microsoft Edge version 158.\r\n",
+  "driver_log_tail": "[1795972478.875][WARNING]: This version of Microsoft Edge WebDriver has not been tested with Microsoft Edge version 158.\r\n",
   "completed_steps": [
     "Guardar y seguir",
     "Siguiente",

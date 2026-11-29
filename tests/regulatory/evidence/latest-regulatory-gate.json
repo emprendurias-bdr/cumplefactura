@@ -1,6 +1,6 @@
 {
     "app":  "CumpleFactura",
-    "generated_at":  "2026-11-29T18:34:53.6424126+02:00",
+    "generated_at":  "2026-11-29T19:14:49.9836340+02:00",
     "source_workspace":  "C:\\03 LEGISLACION",
     "app_workspace":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
     "gate_status":  "passed",
@@ -9,177 +9,177 @@
                       "name":  "cargo_fmt_check",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:31:15.7224584+02:00",
-                      "ended_at":  "2026-11-29T18:31:17.9842945+02:00",
-                      "duration_seconds":  2.262,
+                      "started_at":  "2026-11-29T19:12:59.5095996+02:00",
+                      "ended_at":  "2026-11-29T19:12:59.8650911+02:00",
+                      "duration_seconds":  0.355,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Users\\Usuario\\.cargo\\bin\\cargo.exe fmt --all --check",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-cargo_fmt_check.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-cargo_fmt_check.log"
                   },
                   {
                       "name":  "cargo_test",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:31:17.9965055+02:00",
-                      "ended_at":  "2026-11-29T18:31:40.1252853+02:00",
-                      "duration_seconds":  22.129,
+                      "started_at":  "2026-11-29T19:12:59.8746170+02:00",
+                      "ended_at":  "2026-11-29T19:13:07.1124942+02:00",
+                      "duration_seconds":  7.238,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Users\\Usuario\\.cargo\\bin\\cargo.exe test --workspace",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-cargo_test.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-cargo_test.log"
                   },
                   {
                       "name":  "sidecar_build",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:31:40.1252853+02:00",
-                      "ended_at":  "2026-11-29T18:31:51.1810923+02:00",
-                      "duration_seconds":  11.056,
+                      "started_at":  "2026-11-29T19:13:07.1134953+02:00",
+                      "ended_at":  "2026-11-29T19:13:09.3042974+02:00",
+                      "duration_seconds":  2.191,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Users\\Usuario\\.cargo\\bin\\cargo.exe build -p cumplefactura-sidecar --release",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-sidecar_build.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-sidecar_build.log"
                   },
                   {
                       "name":  "sidecar_smoke",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:31:51.1810923+02:00",
-                      "ended_at":  "2026-11-29T18:32:01.7393761+02:00",
-                      "duration_seconds":  10.558,
+                      "started_at":  "2026-11-29T19:13:09.3042974+02:00",
+                      "ended_at":  "2026-11-29T19:13:19.8315267+02:00",
+                      "duration_seconds":  10.527,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:sidecar-smoke",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-sidecar_smoke.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-sidecar_smoke.log"
                   },
                   {
                       "name":  "npm_build",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:01.7393761+02:00",
-                      "ended_at":  "2026-11-29T18:32:06.0522586+02:00",
-                      "duration_seconds":  4.313,
+                      "started_at":  "2026-11-29T19:13:19.8315267+02:00",
+                      "ended_at":  "2026-11-29T19:13:23.7055707+02:00",
+                      "duration_seconds":  3.874,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run build",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-npm_build.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-npm_build.log"
                   },
                   {
                       "name":  "ui_contract",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:06.0522586+02:00",
-                      "ended_at":  "2026-11-29T18:32:06.8841997+02:00",
-                      "duration_seconds":  0.832,
+                      "started_at":  "2026-11-29T19:13:23.7055707+02:00",
+                      "ended_at":  "2026-11-29T19:13:24.4956734+02:00",
+                      "duration_seconds":  0.79,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:ui-contract",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-ui_contract.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-ui_contract.log"
                   },
                   {
                       "name":  "core_e2e",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:06.8841997+02:00",
-                      "ended_at":  "2026-11-29T18:32:19.3509449+02:00",
-                      "duration_seconds":  12.467,
+                      "started_at":  "2026-11-29T19:13:24.4956734+02:00",
+                      "ended_at":  "2026-11-29T19:13:41.7698774+02:00",
+                      "duration_seconds":  17.274,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:core-e2e",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-core_e2e.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-core_e2e.log"
                   },
                   {
                       "name":  "browser_smoke",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:19.3509449+02:00",
-                      "ended_at":  "2026-11-29T18:32:30.6673448+02:00",
-                      "duration_seconds":  11.316,
+                      "started_at":  "2026-11-29T19:13:41.7698774+02:00",
+                      "ended_at":  "2026-11-29T19:13:51.6561007+02:00",
+                      "duration_seconds":  9.886,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:browser-smoke",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-browser_smoke.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-browser_smoke.log"
                   },
                   {
                       "name":  "secret_scan",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:30.6683520+02:00",
-                      "ended_at":  "2026-11-29T18:32:31.4387237+02:00",
-                      "duration_seconds":  0.77,
+                      "started_at":  "2026-11-29T19:13:51.6561007+02:00",
+                      "ended_at":  "2026-11-29T19:13:52.2148938+02:00",
+                      "duration_seconds":  0.559,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:secret-scan",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-secret_scan.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-secret_scan.log"
                   },
                   {
                       "name":  "external_acceptance",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:31.4391097+02:00",
-                      "ended_at":  "2026-11-29T18:32:32.1017608+02:00",
-                      "duration_seconds":  0.663,
+                      "started_at":  "2026-11-29T19:13:52.2159007+02:00",
+                      "ended_at":  "2026-11-29T19:13:52.6733376+02:00",
+                      "duration_seconds":  0.457,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:external-acceptance",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-external_acceptance.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-external_acceptance.log"
                   },
                   {
                       "name":  "evidence_matrix",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:32.1022673+02:00",
-                      "ended_at":  "2026-11-29T18:32:32.8278019+02:00",
-                      "duration_seconds":  0.726,
+                      "started_at":  "2026-11-29T19:13:52.6738639+02:00",
+                      "ended_at":  "2026-11-29T19:13:53.1380656+02:00",
+                      "duration_seconds":  0.464,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:evidence-matrix",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-evidence_matrix.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-evidence_matrix.log"
                   },
                   {
                       "name":  "verifactu_xsd_fixture",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:32.8278019+02:00",
-                      "ended_at":  "2026-11-29T18:32:33.7070227+02:00",
-                      "duration_seconds":  0.879,
+                      "started_at":  "2026-11-29T19:13:53.1380656+02:00",
+                      "ended_at":  "2026-11-29T19:13:53.8912791+02:00",
+                      "duration_seconds":  0.753,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:verifactu:xsd",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-verifactu_xsd_fixture.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-verifactu_xsd_fixture.log"
                   },
                   {
                       "name":  "tauri_build",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:32:33.7080289+02:00",
-                      "ended_at":  "2026-11-29T18:34:40.4141427+02:00",
-                      "duration_seconds":  126.706,
+                      "started_at":  "2026-11-29T19:13:53.8932790+02:00",
+                      "ended_at":  "2026-11-29T19:14:36.0411116+02:00",
+                      "duration_seconds":  42.148,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run tauri:build",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-tauri_build.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-tauri_build.log"
                   },
                   {
                       "name":  "tauri_desktop_e2e",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:34:40.4151484+02:00",
-                      "ended_at":  "2026-11-29T18:34:52.4016279+02:00",
-                      "duration_seconds":  11.986,
+                      "started_at":  "2026-11-29T19:14:36.0421178+02:00",
+                      "ended_at":  "2026-11-29T19:14:48.7693865+02:00",
+                      "duration_seconds":  12.727,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:tauri-desktop-e2e",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-tauri_desktop_e2e.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-tauri_desktop_e2e.log"
                   },
                   {
                       "name":  "external_readiness",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:34:52.4026287+02:00",
-                      "ended_at":  "2026-11-29T18:34:53.1582771+02:00",
-                      "duration_seconds":  0.756,
+                      "started_at":  "2026-11-29T19:14:48.7693865+02:00",
+                      "ended_at":  "2026-11-29T19:14:49.5018164+02:00",
+                      "duration_seconds":  0.732,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:external-readiness",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-external_readiness.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-external_readiness.log"
                   },
                   {
                       "name":  "evidence_ledger",
                       "status":  "passed",
                       "exit_code":  0,
-                      "started_at":  "2026-11-29T18:34:53.1582771+02:00",
-                      "ended_at":  "2026-11-29T18:34:53.6424126+02:00",
-                      "duration_seconds":  0.484,
+                      "started_at":  "2026-11-29T19:14:49.5104278+02:00",
+                      "ended_at":  "2026-11-29T19:14:49.9836340+02:00",
+                      "duration_seconds":  0.473,
                       "working_directory":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc",
                       "command":  "C:\\Program Files\\nodejs\\npm.cmd run validate:evidence-ledger",
-                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-183115-evidence_ledger.log"
+                      "log_path":  "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\rc\\tests\\regulatory\\evidence\\20261129-191259-evidence_ledger.log"
                   }
               ],
     "live_limits":  [

@@ -1,10 +1,13 @@
 {
-  "id": "be27af47-de95-47c5-a8ac-bf9c3baa0f82",
-  "company_id": "a13f0592-3a84-4216-be65-f1462258bab1",
+  "id": "6579dfd0-0620-4430-91e1-68aab75e008d",
+  "company_id": "25b69390-daa4-47ae-9e31-1e0bc100f60f",
   "company_legal_name": "Demo CumpleFactura SL",
   "company_tax_id": "B00000000",
   "customer_display_name": "Cliente Demo",
   "customer_tax_id": "00000000T",
+  "customer_country_code": "ES",
+  "customer_id_type": null,
+  "multiple_ot": false,
   "fiscal_year": 2026,
   "series": "VENDI2026",
   "number": 7,
@@ -16,8 +19,10 @@
   "taxable_base_cents": 10000,
   "tax_cents": 2100,
   "total_cents": 12100,
-  "fiscal_hash": "BD0EFD5006EFE8DCBDDF5041AB764C3BB967C7C3E95D2A07450DBD2856EC43A9",
+  "fiscal_hash": "F65599E055451DA64BEDC103313CBE1E1BFE55C99A4C3A6F40E8EBA859F6F260",
   "issued_at": "2026-05-31T10:00:00+02:00",
+  "num_serie": "VENDI202607",
+  "record_generated_at": "2026-11-29T19:13:41+02:00",
   "lines": [
     {
       "description": "Servicio profesional",
@@ -29,7 +34,10 @@
       "tax_cents": 2100,
       "withholding_rate_basis_points": 0,
       "withholding_cents": 0,
-      "price_pending": false
+      "price_pending": false,
+      "vat_treatment": "S1",
+      "surcharge_rate_basis_points": 0,
+      "surcharge_cents": 0
     }
   ],
   "rectified_invoice": null,

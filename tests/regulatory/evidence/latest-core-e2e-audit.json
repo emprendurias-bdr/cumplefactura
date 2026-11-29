@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-11-29T16:32:19.190937200+00:00",
+  "generated_at": "2026-11-29T17:13:41.602359300+00:00",
   "invoices": [
     {
-      "id": "be27af47-de95-47c5-a8ac-bf9c3baa0f82",
-      "company_id": "a13f0592-3a84-4216-be65-f1462258bab1",
-      "customer_id": "1fb20c25-91ae-4b0b-8a27-45353c90f5b8",
+      "id": "6579dfd0-0620-4430-91e1-68aab75e008d",
+      "company_id": "25b69390-daa4-47ae-9e31-1e0bc100f60f",
+      "customer_id": "25d3e29e-bc8d-453b-ae77-91695870437d",
       "fiscal_year": 2026,
       "series": "VENDI2026",
       "number": 7,
@@ -14,58 +14,47 @@
       "rectification_reason_code": null,
       "rectification_method": null,
       "total_cents": 12100,
-      "fiscal_hash": "BD0EFD5006EFE8DCBDDF5041AB764C3BB967C7C3E95D2A07450DBD2856EC43A9",
-      "created_at": "2026-11-29T16:32:18.813352700+00:00",
+      "fiscal_hash": "F65599E055451DA64BEDC103313CBE1E1BFE55C99A4C3A6F40E8EBA859F6F260",
+      "created_at": "2026-11-29T17:13:41.230136200+00:00",
       "issued_at": "2026-05-31T10:00:00+02:00",
       "due_date": null,
       "paid_cents": 0,
       "payment_status": "unpaid",
       "recurring_label": null,
-      "recurring_period_key": null
-    },
-    {
-      "id": "87a253fb-c9bb-4249-a382-90e477e51612",
-      "company_id": "a13f0592-3a84-4216-be65-f1462258bab1",
-      "customer_id": "1fb20c25-91ae-4b0b-8a27-45353c90f5b8",
-      "fiscal_year": 2026,
-      "series": "VENDI2026",
-      "number": null,
-      "kind": "Complete",
-      "status": "Draft",
-      "rectifies_invoice_id": null,
-      "rectification_reason_code": null,
-      "rectification_method": null,
-      "total_cents": 12100,
-      "fiscal_hash": null,
-      "created_at": "2026-11-29T16:32:18.813194300+00:00",
-      "issued_at": null,
-      "due_date": null,
-      "paid_cents": 0,
-      "payment_status": "unpaid",
-      "recurring_label": null,
-      "recurring_period_key": null
+      "recurring_period_key": null,
+      "num_serie": "VENDI202607"
     }
   ],
   "audit_events": [
     {
-      "id": "d3736889-8ead-4518-8e41-90e8cc5b0d2c",
-      "entity_id": "be27af47-de95-47c5-a8ac-bf9c3baa0f82",
+      "id": "3594027d-e1dd-4a7d-bdd9-cacf01a3c7cb",
+      "entity_id": "6579dfd0-0620-4430-91e1-68aab75e008d",
       "action": "invoice_issued",
       "actor": "core-e2e",
-      "occurred_at": "2026-11-29T16:32:18.813673300+00:00",
-      "payload_hash": "BD0EFD5006EFE8DCBDDF5041AB764C3BB967C7C3E95D2A07450DBD2856EC43A9",
+      "occurred_at": "2026-11-29T17:13:41.230348900+00:00",
+      "payload_hash": "F65599E055451DA64BEDC103313CBE1E1BFE55C99A4C3A6F40E8EBA859F6F260",
+      "previous_hash": "3b0098a52eed830583bf542ba0563adfb69bfa92b6733502fcf5839a99312312",
+      "hash": "d0ee8af8f73348ea9a7c333df2fbf5d5a4eaade51df609bbddc7598b35325360"
+    },
+    {
+      "id": "4c3c8a59-2ff3-4f5c-ae28-223a046c9e0e",
+      "entity_id": "1ee0ba09-92f8-48b5-9fd5-e1625cc7c0d5",
+      "action": "series_saved",
+      "actor": "Usuario@DESKTOP-DDUA9T0",
+      "occurred_at": "2026-11-29T17:13:41.229060+00:00",
+      "payload_hash": "de9d2ac8e689a5c440311bfdfbeafd4da0cc2eb77c1c21cb24c4a2a5ec03703e",
       "previous_hash": null,
-      "hash": "42a5c99b1eca8907edee066c3c8522ea84ed3185b2d3866cae14b40f53b44c43"
+      "hash": "3b0098a52eed830583bf542ba0563adfb69bfa92b6733502fcf5839a99312312"
     }
   ],
   "fiscal_records": [
     {
-      "id": "dd937141-b59a-4ab5-9f82-5ce070142852",
-      "company_id": "a13f0592-3a84-4216-be65-f1462258bab1",
-      "invoice_id": "be27af47-de95-47c5-a8ac-bf9c3baa0f82",
+      "id": "ccaa6608-a084-4f53-b356-51d369d70254",
+      "company_id": "25b69390-daa4-47ae-9e31-1e0bc100f60f",
+      "invoice_id": "6579dfd0-0620-4430-91e1-68aab75e008d",
       "record_type": "Alta",
-      "generated_at": "2026-05-31T10:00:00+02:00",
-      "fiscal_hash": "BD0EFD5006EFE8DCBDDF5041AB764C3BB967C7C3E95D2A07450DBD2856EC43A9",
+      "generated_at": "2026-11-29T19:13:41+02:00",
+      "fiscal_hash": "F65599E055451DA64BEDC103313CBE1E1BFE55C99A4C3A6F40E8EBA859F6F260",
       "previous_fiscal_hash": null,
       "xml_path": null,
       "status": "created"
@@ -74,11 +63,12 @@
   "chain_verification": {
     "valid": true,
     "total_records": 1,
+    "audit_total_events": 2,
     "issue_count": 0,
     "last_hash_by_company": [
       {
-        "company_id": "a13f0592-3a84-4216-be65-f1462258bab1",
-        "last_hash": "BD0EFD5006EFE8DCBDDF5041AB764C3BB967C7C3E95D2A07450DBD2856EC43A9"
+        "company_id": "25b69390-daa4-47ae-9e31-1e0bc100f60f",
+        "last_hash": "F65599E055451DA64BEDC103313CBE1E1BFE55C99A4C3A6F40E8EBA859F6F260"
       }
     ],
     "issues": []

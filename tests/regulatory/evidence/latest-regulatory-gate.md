@@ -1,6 +1,6 @@
 # CumpleFactura regulatory gate
 
-- Generated: 2026-11-29T18:34:53.6424126+02:00
+- Generated: 2026-11-29T19:14:49.9836340+02:00
 - Status: passed
 - App: `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc`
 - Source workspace: `C:\03 LEGISLACION`
@@ -9,22 +9,22 @@
 
 | Step | Status | Seconds | Log |
 |---|---:|---:|---|
-| `cargo_fmt_check` | passed | 2.262 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-cargo_fmt_check.log` |
-| `cargo_test` | passed | 22.129 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-cargo_test.log` |
-| `sidecar_build` | passed | 11.056 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-sidecar_build.log` |
-| `sidecar_smoke` | passed | 10.558 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-sidecar_smoke.log` |
-| `npm_build` | passed | 4.313 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-npm_build.log` |
-| `ui_contract` | passed | 0.832 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-ui_contract.log` |
-| `core_e2e` | passed | 12.467 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-core_e2e.log` |
-| `browser_smoke` | passed | 11.316 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-browser_smoke.log` |
-| `secret_scan` | passed | 0.77 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-secret_scan.log` |
-| `external_acceptance` | passed | 0.663 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-external_acceptance.log` |
-| `evidence_matrix` | passed | 0.726 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-evidence_matrix.log` |
-| `verifactu_xsd_fixture` | passed | 0.879 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-verifactu_xsd_fixture.log` |
-| `tauri_build` | passed | 126.706 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-tauri_build.log` |
-| `tauri_desktop_e2e` | passed | 11.986 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-tauri_desktop_e2e.log` |
-| `external_readiness` | passed | 0.756 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-external_readiness.log` |
-| `evidence_ledger` | passed | 0.484 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-183115-evidence_ledger.log` |
+| `cargo_fmt_check` | passed | 0.355 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-cargo_fmt_check.log` |
+| `cargo_test` | passed | 7.238 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-cargo_test.log` |
+| `sidecar_build` | passed | 2.191 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-sidecar_build.log` |
+| `sidecar_smoke` | passed | 10.527 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-sidecar_smoke.log` |
+| `npm_build` | passed | 3.874 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-npm_build.log` |
+| `ui_contract` | passed | 0.79 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-ui_contract.log` |
+| `core_e2e` | passed | 17.274 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-core_e2e.log` |
+| `browser_smoke` | passed | 9.886 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-browser_smoke.log` |
+| `secret_scan` | passed | 0.559 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-secret_scan.log` |
+| `external_acceptance` | passed | 0.457 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-external_acceptance.log` |
+| `evidence_matrix` | passed | 0.464 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-evidence_matrix.log` |
+| `verifactu_xsd_fixture` | passed | 0.753 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-verifactu_xsd_fixture.log` |
+| `tauri_build` | passed | 42.148 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-tauri_build.log` |
+| `tauri_desktop_e2e` | passed | 12.727 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-tauri_desktop_e2e.log` |
+| `external_readiness` | passed | 0.732 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-external_readiness.log` |
+| `evidence_ledger` | passed | 0.473 | `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\rc\tests\regulatory\evidence\20261129-191259-evidence_ledger.log` |
 
 ## Live limits
 

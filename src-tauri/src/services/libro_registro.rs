@@ -5,20 +5,20 @@
 //! (`invoices_issued`): separador `;`, cabeceras en minúscula, fecha `AAAA-MM-DD`, importes con
 //! coma decimal y UTF-8 con BOM. Las columnas que ContaPro no conoce las ignora.
 //!
-//! Qué entra: facturas emitidas (`Issued`) y rectificadas (`Rectified`) de la empresa cuya fecha
-//! de expedición cae en el rango. Fuera: borradores (no son facturas) y anuladas (`Void`): el
-//! registro de anulación de VERI*FACTU deja la factura sin efecto, así que no se lleva al libro.
+//! Qué entra: facturas emitidas (`Issued`), rectificadas (`Rectified`) y con la anulación pendiente
+//! de la AEAT (`VoidPending`) o rechazada (`VoidRejected`, sigue vigente) de la empresa cuya fecha
+//! de expedición cae en el rango. Fuera: borradores (no son facturas) y anuladas (`Void`, anulación
+//! aceptada): el registro de anulación deja la factura sin efecto, así que no se lleva al libro.
+//! Número (`num_serie`) y receptor salen de la instantánea guardada al emitir (N4).
 //! Las rectificativas por diferencias (I) salen con el signo guardado (negativo si reducen la
 //! base); las de sustitución (S) restan la original con filas negativas y suman la nueva.
 //!
 //! Opción `include_void` (decisión 15.1): las anuladas salen en una fila con importes a cero para
 //! que la numeración se vea completa, y se añade al final la columna `estado` (EMITIDA,
-//! RECTIFICADA, ANULADA). Sin la opción el CSV no cambia (sin `estado`), para no romper lectores.
+//! RECTIFICADA, ANULACION_PENDIENTE, ANULADA). Sin la opción el CSV no cambia (sin `estado`), para no romper lectores.
 
 use crate::services::export;
-use crate::services::verifactu::{
-    format_invoice_number, money, registro_alta_invoice_type_for_kind,
-};
+use crate::services::verifactu::registro_alta_invoice_type_for_kind;
 use rusqlite::{params, Connection};
 
 const HEADER: &str = "fecha;fecha_operacion;serie;numero;tipo_factura;cliente_nombre;cliente_nif;\
@@ -46,26 +46,33 @@ pub fn libro_expedidas_csv(
     }
     let mut invoices = conn
         .prepare(
-            "SELECT i.id, i.series, i.number, i.kind, i.issued_at, i.rectification_reason_code,
-                    i.rectification_method, cu.display_name, cu.tax_id, r.series, r.number, r.issued_at, r.id,
+            // N4: número y receptor tal como figuran en la factura (instantánea al emitir), no
+            // los datos actuales del cliente. Las anteriores a la 013 usan `{serie}-{n}`, el
+            // mismo texto con el que la migración rellenó `num_serie`.
+            // S1: con la anulación pendiente o rechazada la factura sigue en el libro.
+            "SELECT i.id, i.series, COALESCE(i.num_serie, i.series || '-' || i.number), i.kind,
+                    i.issued_at, i.rectification_reason_code, i.rectification_method,
+                    COALESCE(i.recipient_name, cu.display_name), COALESCE(i.recipient_tax_id, cu.tax_id),
+                    COALESCE(r.num_serie, r.series || '-' || r.number), r.issued_at, r.id,
                     i.status
              FROM invoices i
              JOIN customers cu ON cu.id = i.customer_id
              LEFT JOIN invoices r ON r.id = i.rectifies_invoice_id
              WHERE i.company_id = ?1
-               AND (i.status IN ('Issued', 'Rectified') OR (?4 AND i.status = 'Void'))
+               AND (i.status IN ('Issued', 'Rectified', 'VoidPending', 'VoidRejected')
+                    OR (?4 AND i.status = 'Void'))
                AND i.number IS NOT NULL AND i.issued_at IS NOT NULL
                AND substr(i.issued_at, 1, 10) BETWEEN ?2 AND ?3
              ORDER BY i.issued_at, i.series, i.number",
         )
         .map_err(db_error)?;
-    // Por tipo de IVA (y de IRPF, para no mezclar porcentajes de retención en una fila).
+    // Por tipo de IVA, de recargo (N3) y de IRPF, para no mezclar porcentajes en una fila.
     let mut groups = conn
         .prepare(
-            "SELECT tax_rate_basis_points, withholding_rate_basis_points,
-                    SUM(taxable_base_cents), SUM(tax_cents), SUM(withholding_cents)
+            "SELECT tax_rate_basis_points, surcharge_rate_basis_points, withholding_rate_basis_points,
+                    SUM(taxable_base_cents), SUM(tax_cents), SUM(surcharge_cents), SUM(withholding_cents)
              FROM invoice_lines WHERE invoice_id = ?1
-             GROUP BY 1, 2 ORDER BY 1 DESC, 2",
+             GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2 DESC, 3",
         )
         .map_err(db_error)?;
 
@@ -74,21 +81,19 @@ pub fn libro_expedidas_csv(
             Ok(Header {
                 id: row.get(0)?,
                 series: row.get(1)?,
-                number: row.get(2)?,
+                num_serie: row.get(2)?,
                 kind: row.get(3)?,
                 issued_at: row.get(4)?,
                 reason: row.get(5)?,
                 method: row.get(6)?,
                 customer_name: row.get(7)?,
                 customer_tax_id: row.get(8)?,
-                rectified: match (row.get::<_, Option<String>>(9)?, row.get(10)?, row.get(11)?) {
-                    (Some(series), Some(number), Some(issued_at)) => {
-                        Some((series, number, issued_at))
-                    }
+                rectified: match (row.get::<_, Option<String>>(9)?, row.get(10)?) {
+                    (Some(num_serie), Some(issued_at)) => Some((num_serie, issued_at)),
                     _ => None,
                 },
-                rectified_id: row.get(12)?,
-                status: row.get(13)?,
+                rectified_id: row.get(11)?,
+                status: row.get(12)?,
             })
         })
         .map_err(db_error)?
@@ -105,10 +110,7 @@ pub fn libro_expedidas_csv(
         let tipo_factura =
             registro_alta_invoice_type_for_kind(&invoice.kind, invoice.reason.as_deref())?;
         let (rect_number, rect_date) = match &invoice.rectified {
-            Some((series, number, issued_at)) => (
-                export::cell(&format_invoice_number(series, *number)),
-                issued_at[..10].to_string(),
-            ),
+            Some((num_serie, issued_at)) => (export::cell(num_serie), issued_at[..10].to_string()),
             None => (String::new(), String::new()),
         };
         let mut group_rows = |id: &str, sign: i64| {
@@ -117,26 +119,31 @@ pub fn libro_expedidas_csv(
                     Ok([
                         row.get(0)?,
                         row.get(1)?,
-                        sign * row.get::<_, i64>(2)?,
+                        row.get(2)?,
                         sign * row.get::<_, i64>(3)?,
                         sign * row.get::<_, i64>(4)?,
+                        sign * row.get::<_, i64>(5)?,
+                        sign * row.get::<_, i64>(6)?,
                     ])
                 })
                 .map_err(db_error)?
-                .collect::<Result<Vec<[i64; 5]>, _>>()
+                .collect::<Result<Vec<[i64; 7]>, _>>()
                 .map_err(db_error)
         };
         // Sustitución (S): la rectificativa lleva los importes nuevos completos y la original sigue
         // en el libro; se resta la original (filas negativas) para que el libro sume lo correcto.
+        // S1: con la anulación rechazada la factura sigue vigente (EMITIDA); con la anulación
+        // pendiente de la AEAT sigue sumando hasta que se acepte, marcada aparte.
         let estado = match invoice.status.as_str() {
             "Void" => "ANULADA",
             "Rectified" => "RECTIFICADA",
+            "VoidPending" => "ANULACION_PENDIENTE",
             _ => "EMITIDA",
         };
         // Anulada (solo con `include_void`): una fila a cero; no suma ni resta nada al periodo.
         let lines = if estado == "ANULADA" {
             anuladas += 1;
-            vec![[0; 5]]
+            vec![[0; 7]]
         } else {
             let mut lines = match (invoice.method.as_deref(), &invoice.rectified_id) {
                 (Some("S"), Some(original)) => group_rows(original, -1)?,
@@ -145,23 +152,30 @@ pub fn libro_expedidas_csv(
             lines.extend(group_rows(&invoice.id, 1)?);
             lines
         };
-        for [iva_bp, irpf_bp, base, cuota, retencion] in lines {
-            // Recargo de equivalencia: aún no se emite (N3); columnas vacías hasta entonces.
+        for [iva_bp, recargo_bp, irpf_bp, base, cuota, recargo, retencion] in lines {
+            // Recargo de equivalencia (N3): columnas vacías si la fila no lleva.
+            let (recargo_pct, recargo_cuota) = if recargo_bp == 0 && recargo == 0 {
+                (String::new(), String::new())
+            } else {
+                (decimal(recargo_bp), decimal(recargo))
+            };
             // Fecha de operación vacía: hoy coincide siempre con la de expedición (art. 63.3).
             csv.push_str(&format!(
-                "{};;{};{};{};{};{};{};{};{};;;{};{};{};{};{};{};venta_nacional",
+                "{};;{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};venta_nacional",
                 &invoice.issued_at[..10],
                 export::cell(&invoice.series),
-                export::cell(&format_invoice_number(&invoice.series, invoice.number)),
+                export::cell(&invoice.num_serie),
                 tipo_factura,
                 export::cell(&invoice.customer_name),
                 export::cell(&invoice.customer_tax_id),
                 decimal(base),
                 decimal(iva_bp),
                 decimal(cuota),
+                recargo_pct,
+                recargo_cuota,
                 decimal(irpf_bp),
                 decimal(retencion),
-                decimal(base + cuota - retencion),
+                decimal(base + cuota + recargo - retencion),
                 invoice.method.as_deref().unwrap_or(""),
                 rect_number,
                 rect_date,
@@ -187,21 +201,24 @@ pub fn libro_expedidas_csv(
 struct Header {
     id: String,
     series: String,
-    number: i64,
+    /// `NumSerieFactura` tal como figura en la factura (N4).
+    num_serie: String,
     kind: String,
     issued_at: String,
     reason: Option<String>,
     method: Option<String>,
     customer_name: String,
     customer_tax_id: String,
-    rectified: Option<(String, i64, String)>,
+    rectified: Option<(String, String)>,
     rectified_id: Option<String>,
     status: String,
 }
 
 /// Céntimos o puntos básicos → `1234,56` (coma decimal, sin miles: lo leen Excel y ContaPro).
 fn decimal(value: i64) -> String {
-    money(value).replace('.', ",")
+    let sign = if value < 0 { "-" } else { "" };
+    let abs = value.unsigned_abs();
+    format!("{sign}{},{:02}", abs / 100, abs % 100)
 }
 
 fn iso_date(value: &str) -> Result<String, String> {
@@ -341,6 +358,59 @@ mod tests {
             rows[0].contains(";-500,00;21,00;-105,00;;;15,00;-75,00;-530,00;S;\"A-3\";2026-06-30;")
         );
         assert!(rows[1].contains(";400,00;21,00;84,00;;;15,00;60,00;424,00;S;\"A-3\";2026-06-30;"));
+    }
+
+    /// Integración con N4/N3/S1: número y receptor de la instantánea (no los datos actuales del
+    /// cliente), recargo de equivalencia en sus columnas y en el total, y facturas con la
+    /// anulación pendiente o rechazada dentro del libro.
+    #[test]
+    fn uses_snapshot_number_and_recipient_surcharge_and_void_states() {
+        let conn = test_conn();
+        seed(&conn);
+        conn.execute_batch(
+            "INSERT INTO invoices (id, company_id, customer_id, fiscal_year, series, number, num_serie, kind, status,
+                                   recipient_name, recipient_tax_id,
+                                   taxable_base_cents, tax_cents, withholding_cents, total_cents, created_at, issued_at)
+             VALUES
+              ('r1', 'co', 'cu', 2026, 'F2026/', 12, 'F2026/0012', 'Complete', 'VoidRejected',
+               'Nombre al emitir SL', 'B22222222', 10000, 2620, 0, 12620, 'x', '2026-09-01T10:00:00+02:00'),
+              ('p1', 'co', 'cu', 2026, 'F2026/', 13, 'F2026/0013', 'Complete', 'VoidPending',
+               NULL, NULL, 1000, 210, 0, 1210, 'x', '2026-09-02T10:00:00+02:00');
+             INSERT INTO invoice_lines (id, invoice_id, position, description, quantity, unit_price_cents,
+                                        taxable_base_cents, tax_rate_basis_points, tax_cents,
+                                        surcharge_rate_basis_points, surcharge_cents,
+                                        withholding_rate_basis_points, withholding_cents)
+             VALUES ('lr1', 'r1', 1, 'Mercancía', 1, 10000, 10000, 2100, 2100, 520, 520, 0, 0),
+                    ('lp1', 'p1', 1, 'Mercancía', 1, 1000, 1000, 2100, 210, 0, 0, 0, 0);",
+        )
+        .expect("seed integración");
+        let (csv, resumen) =
+            libro_expedidas_csv(&conn, "co", "2026-09-01", "2026-09-30", true).expect("libro");
+        let rows: Vec<&str> = csv.lines().skip(1).collect();
+        assert_eq!(
+            (resumen.facturas, resumen.filas, resumen.anuladas),
+            (2, 2, 0)
+        );
+        // Rechazada: vigente, con el número guardado, el receptor al emitir y el recargo sumado.
+        assert!(rows[0].contains(";\"F2026/0012\";"), "{}", rows[0]);
+        assert!(
+            rows[0].contains(";\"Nombre al emitir SL\";\"B22222222\";"),
+            "{}",
+            rows[0]
+        );
+        assert!(
+            rows[0].contains(";100,00;21,00;21,00;5,20;5,20;0,00;0,00;126,20;"),
+            "{}",
+            rows[0]
+        );
+        assert!(rows[0].ends_with(";EMITIDA"), "{}", rows[0]);
+        // Pendiente: sigue sumando y se marca; sin instantánea usa el cliente.
+        assert!(
+            rows[1].contains(";\"Cliente; Demo \"\"SA\"\"\";"),
+            "{}",
+            rows[1]
+        );
+        assert!(rows[1].ends_with(";ANULACION_PENDIENTE"), "{}", rows[1]);
     }
 
     #[test]

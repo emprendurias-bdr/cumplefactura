@@ -6,8 +6,8 @@
 //! fiscal (huella y XML viven aparte) y las observaciones nunca salen de aquí hacia el registro.
 //! Las facturas emitidas llevan, solo en la primera página y arriba a la izquierda, el texto
 //! «QR tributario:», el QR VERI*FACTU (módulos vectoriales, 30–40 mm: Orden HAC/1177/2024
-//! art. 21.1) y debajo la leyenda `qr::VERIFACTU_LEGEND` al tamaño de los datos (Orden art.
-//! 20.1.b); el logo pasa a la derecha. Los borradores no llevan QR. Presupuestos,
+//! art. 21.1) y debajo la leyenda `qr::VERIFACTU_LEGEND`, ambos textos no menores que los datos
+//! (Orden art. 20.1.b; DocQR v0.5.0 apdo. 3); el logo pasa a la derecha. Los borradores no llevan QR. Presupuestos,
 //! proformas y albaranes salen sin QR ni huella y con «Documento sin valor fiscal».
 //! El logo (JPEG o PNG sin alpha, `services::logo`) se incrusta como XObject sin recodificar.
 
@@ -27,12 +27,13 @@ const QR_SYMBOL: f64 = 32.0 * MM;
 const QR_MAX: f64 = 40.0 * MM;
 /// Zona de silencio en módulos (ISO/IEC 18004).
 const QR_QUIET: f64 = 4.0;
-/// Blanco mínimo alrededor del símbolo (documento técnico del QR, apdo. 3: ≥ 2 mm).
+/// Blanco mínimo alrededor del símbolo (DocQR v0.5.0 apdo. 3: ≥ 2 mm, se recomiendan 6).
 const QR_MIN_BLANK: f64 = 2.5 * MM;
-/// Texto sobre el QR (documento técnico del QR de la AEAT, apdo. 3; sin copia local).
+/// Texto sobre el QR (DocQR v0.5.0 apdo. 3).
 const QR_LABEL: &str = "QR tributario:";
-/// Leyenda al mismo tamaño que los datos de emisor, cliente y detalles (9 pt).
-const QR_TEXT_SIZE: f64 = 9.0;
+/// «QR tributario:» y leyenda: iguales o mayores que el resto de datos de la factura
+/// (DocQR v0.5.0 apdo. 3), cuyo mayor es el «Total» a 12 pt. Solo el título va más grande.
+const QR_TEXT_SIZE: f64 = 12.0;
 const LEFT: f64 = 40.0;
 const RIGHT: f64 = 555.0;
 const TOP: f64 = 802.0;
@@ -395,7 +396,7 @@ fn render(sheet: &Sheet) -> Vec<u8> {
         let side = qr_side(matrix.len()).2;
         let y = TOP - QR_TEXT_SIZE - 4.0 - side;
         push_qr(pages.current(), LEFT, y, matrix);
-        let mut bottom = y - 11.0;
+        let mut bottom = y - QR_TEXT_SIZE - 2.0;
         pages.text(LEFT, bottom, QR_TEXT_SIZE, false, VERIFACTU_LEGEND);
         if *env == QrEnvironment::Test {
             bottom -= 11.0;
@@ -909,9 +910,9 @@ pub(crate) mod tests {
                 // Arriba a la izquierda: en el margen izquierdo y bajo «QR tributario:».
                 assert!(x < LEFT + 15.0, "x {x}");
                 assert!(top < TOP - QR_TEXT_SIZE && top > TOP - 30.0, "top {top}");
-                assert!(page.contains("BT\n/F2 9 Tf\n40.00 793.00 Td\n(QR tributario:) Tj"));
-                // Orden 20.1.b: leyenda bajo el QR, al tamaño de los datos (9 pt).
-                let legend = "/F1 9 Tf\n40.00 ";
+                assert!(page.contains("BT\n/F2 12 Tf\n40.00 790.00 Td\n(QR tributario:) Tj"));
+                // Orden 20.1.b y DocQR apdo. 3: leyenda justo bajo el QR, a 12 pt.
+                let legend = "/F1 12 Tf\n40.00 ";
                 let at = page.find("(Factura verificable en la sede electr\\363nica de la AEAT)");
                 let legend_at = page[..at.expect("legend")].rfind(legend).expect("9 pt");
                 let legend_y: f64 = page[legend_at + legend.len()..]
@@ -924,6 +925,28 @@ pub(crate) mod tests {
                 assert_eq!(page.matches("(QR tributario:) Tj").count(), 1);
             }
         }
+    }
+
+    #[test]
+    fn qr_texts_are_not_smaller_than_any_invoice_data() {
+        // DocQR v0.5.0 apdo. 3: «QR tributario:» y la leyenda, iguales o mayores que el resto
+        // de datos de la factura. Solo el título («Factura») queda por encima.
+        let invoice = sample_invoice();
+        let heading = invoice_sheet(&invoice, QrEnvironment::Production)
+            .expect("sheet")
+            .heading_size;
+        let page = first_page(&invoice, QrEnvironment::Production);
+        let sizes: Vec<f64> = page
+            .split(" Tf\n")
+            .filter_map(|s| s.rsplit(' ').next()?.parse().ok())
+            .collect();
+        assert!(sizes.contains(&QR_TEXT_SIZE), "{sizes:?}");
+        assert!(
+            sizes.iter().all(|s| *s <= QR_TEXT_SIZE || *s == heading),
+            "{sizes:?}"
+        );
+        // La leyenda cabe en una línea dentro de los márgenes.
+        assert!(LEFT + text_width(VERIFACTU_LEGEND, QR_TEXT_SIZE) < RIGHT);
     }
 
     #[test]

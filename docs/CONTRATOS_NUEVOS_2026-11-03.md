@@ -23,6 +23,7 @@ Reglas: comandos y campos en `snake_case`; importes en céntimos (`*_cents`); fe
 - Se guardan **todas** las respuestas en `verifactu_submissions`, también `transport_error` (antes no se guardaba). El índice único sigue siendo solo para `accepted` y `accepted_with_errors`.
 - Comando nuevo `verifactu_submission_list(invoice_id: Option<String>) -> Vec<VerifactuSubmissionSummary>` ordenado por fecha descendente. Campos: `id, invoice_id, fiscal_export_id, endpoint_name, xml_sha256, status, csv, estado_envio, estado_registro, codigo_error, descripcion_error, tiempo_espera_envio_seconds, submitted_at`.
 - `verifactu_submit` rechaza con `aeat_wait_time_pending:<segundos>` si la última respuesta de la AEAT pidió esperar y no ha pasado el tiempo; con `xml_already_accepted_by_aeat` si ya está aceptado. Un `transport_error` previo permite reintentar (decisión manual: no hay reintentos automáticos).
+- **Nota (2026-11-29):** `verifactu_submit` ya no existe. Desde S4 el envío lo hace la cola de remisión: `remision_run` (una vuelta sobre los pendientes, automática o «Reintentar ahora») y `remision_status` (pendientes, último intento y espera). La espera de la AEAT y los reintentos siguen las mismas reglas, pero ahora la app reintenta sola al menos cada hora.
 - Estado en la interfaz: `transport_error` = «Sin confirmar»; `accepted` = «Aceptada»; `accepted_with_errors` = «Aceptada con errores»; `rejected` = «Rechazada».
 
 ### Restaurar copia de seguridad

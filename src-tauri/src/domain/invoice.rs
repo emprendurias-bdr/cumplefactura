@@ -5,7 +5,7 @@
 
 use super::require;
 use crate::domain::tax::{check_vat_rate, round_div, TerritoryFlag, VatTreatment};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -165,8 +165,10 @@ pub struct IssuedInvoice {
 
 impl Invoice {
     /// Borrador con los tipos vigentes hoy; `issue` vuelve a comprobarlos en su fecha.
+    /// «Hoy» es la fecha local del equipo, como `issued_at`: Orden HAC/1177/2024 art. 7.e y Diseño
+    /// de registro (`FechaHoraHusoGenRegistro`, huso del sistema).
     pub fn draft(input: InvoiceDraftInput) -> Result<Self, String> {
-        Self::draft_on(input, Utc::now().date_naive())
+        Self::draft_on(input, Local::now().date_naive())
     }
 
     /// `operation_date`: fecha de devengo para la tabla de tipos (Ley 37/1992 art. 90.Dos).

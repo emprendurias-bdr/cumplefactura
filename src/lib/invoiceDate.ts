@@ -44,7 +44,10 @@ export function localRfc3339(now = new Date()): string {
   );
 }
 
-/** Hoy en ISO civil de España (Europe/Madrid), igual que Rust; ni UTC ni zona del equipo. */
+/**
+ * Hoy `AAAA-MM-DD` en la hora local del equipo, la misma de `issued_at` y de Rust (`Local`): Orden
+ * HAC/1177/2024 art. 7.e y Diseño de registro (`FechaHoraHusoGenRegistro`, huso del sistema).
+ */
 export function todayIso(now = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(now);
+  return localRfc3339(now).slice(0, 10);
 }

@@ -1,35 +1,23 @@
 //! IPC facturas recurrentes: plantillas, vista previa y generación de borradores vencidos.
 //!
 //! Solo crea borradores; nunca emite ni reserva número (la emisión sigue en `invoice_issue`).
-//! `today` llega de la UI solo en pruebas; por defecto es la fecha civil peninsular (Europe/Madrid).
+//! `today` llega de la UI solo en pruebas; por defecto es la fecha civil del equipo (`Local`).
 
 use crate::db::{
     self, AppState, RecurringGenerateResult, RecurringInvoice, RecurringInvoiceInput,
     RecurringPreviewItem,
 };
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use tauri::State;
 
-fn today_or(value: Option<String>) -> Result<NaiveDate, String> {
+/// Fecha civil del reloj del equipo, sin zona fija: Orden HAC/1177/2024 art. 7.e («de acuerdo al
+/// territorio desde donde se expide») y Diseño de registro (`FechaHoraHusoGenRegistro`: el huso del
+/// sistema). Genérica en la zona solo para probarla sin depender de la del equipo.
+fn today_or<Tz: TimeZone>(value: Option<String>, now: DateTime<Tz>) -> Result<NaiveDate, String> {
     match value {
         Some(value) => db::parse_iso_date(&value, "today"),
-        None => Ok(madrid_date(Utc::now())),
+        None => Ok(now.date_naive()),
     }
-}
-
-/// Fecha civil en Europe/Madrid de un instante UTC (no la UTC ni la del equipo).
-/// shortcut: regla UE de horario de verano fija (último domingo de marzo/octubre, 01:00 UTC);
-/// pasar a una base de zonas horarias si la UE cambia la regla.
-pub(crate) fn madrid_date(now: DateTime<Utc>) -> NaiveDate {
-    let last_sunday_1utc = |month: u32| {
-        let last = NaiveDate::from_ymd_opt(now.year(), month + 1, 1)
-            .and_then(|d| d.pred_opt())
-            .expect("mes válido");
-        let sunday = last - Duration::days(last.weekday().num_days_from_sunday().into());
-        sunday.and_hms_opt(1, 0, 0).expect("hora válida").and_utc()
-    };
-    let summer = now >= last_sunday_1utc(3) && now < last_sunday_1utc(10);
-    (now + Duration::hours(if summer { 2 } else { 1 })).date_naive()
 }
 
 #[tauri::command]
@@ -47,7 +35,7 @@ pub fn recurring_save(
     input: RecurringInvoiceInput,
 ) -> Result<RecurringInvoice, String> {
     let mut conn = state.lock()?;
-    db::save_recurring(&mut conn, input, today_or(None)?)
+    db::save_recurring(&mut conn, input, today_or(None, Local::now())?)
 }
 
 #[tauri::command]
@@ -57,7 +45,7 @@ pub fn recurring_set_active(
     active: bool,
 ) -> Result<RecurringInvoice, String> {
     let mut conn = state.lock()?;
-    db::set_recurring_active(&mut conn, &id, active, today_or(None)?)
+    db::set_recurring_active(&mut conn, &id, active, today_or(None, Local::now())?)
 }
 
 #[tauri::command]
@@ -71,7 +59,7 @@ pub fn recurring_generate_due(
     state: State<'_, AppState>,
     today: Option<String>,
 ) -> Result<RecurringGenerateResult, String> {
-    let today = today_or(today)?;
+    let today = today_or(today, Local::now())?;
     let mut conn = state.lock()?;
     db::generate_due_recurring(&mut conn, today)
 }
@@ -90,11 +78,11 @@ pub fn recurring_preview(
 
 #[cfg(test)]
 mod tests {
-    use super::madrid_date;
+    use super::today_or;
     use chrono::{DateTime, NaiveDate};
 
-    fn at(utc: &str) -> NaiveDate {
-        madrid_date(DateTime::parse_from_rfc3339(utc).unwrap().to_utc())
+    fn at(local: &str) -> NaiveDate {
+        today_or(None, DateTime::parse_from_rfc3339(local).unwrap()).unwrap()
     }
 
     fn day(value: &str) -> NaiveDate {
@@ -102,23 +90,19 @@ mod tests {
     }
 
     #[test]
-    fn entre_las_0_y_las_2_hora_de_madrid_ya_es_el_dia_siguiente() {
-        // Caso del gate: 20/11 00:31 en Madrid (invierno, UTC+1) = 19/11 23:31 UTC.
-        assert_eq!(at("2026-11-19T23:31:00Z"), day("2026-11-20"));
-        assert_eq!(at("2026-11-20T00:31:00Z"), day("2026-11-20"));
-        assert_eq!(at("2026-11-19T22:59:00Z"), day("2026-11-19"));
-        // Verano (UTC+2): 20/07 00:30 en Madrid = 19/07 22:30 UTC.
-        assert_eq!(at("2026-07-19T22:30:00Z"), day("2026-07-20"));
-        assert_eq!(at("2026-07-19T21:59:00Z"), day("2026-07-19"));
+    fn hoy_es_la_fecha_del_reloj_local_sin_pasar_a_utc_ni_a_madrid() {
+        // Canarias (invierno +00:00 y verano +01:00) y Península: 31/12 a las 23:30 sigue siendo 31/12.
+        assert_eq!(at("2026-12-31T23:30:00+00:00"), day("2026-12-31"));
+        assert_eq!(at("2026-12-31T23:30:00+01:00"), day("2026-12-31"));
+        assert_eq!(at("2027-01-01T00:30:00+01:00"), day("2027-01-01"));
     }
 
     #[test]
-    fn cambios_de_hora_2026() {
-        // Último domingo de marzo (29/03) y de octubre (25/10), a las 01:00 UTC.
-        assert_eq!(at("2026-03-28T22:59:00Z"), day("2026-03-28"));
-        assert_eq!(at("2026-03-28T23:00:00Z"), day("2026-03-29"));
-        assert_eq!(at("2026-10-24T21:59:00Z"), day("2026-10-24"));
-        assert_eq!(at("2026-10-24T22:00:00Z"), day("2026-10-25"));
-        assert_eq!(at("2026-12-31T23:00:00Z"), day("2027-01-01"));
+    fn la_fecha_de_la_ui_manda_en_pruebas() {
+        let now = DateTime::parse_from_rfc3339("2026-12-31T23:30:00+00:00").unwrap();
+        assert_eq!(
+            today_or(Some("2026-01-05".into()), now).unwrap(),
+            day("2026-01-05")
+        );
     }
 }

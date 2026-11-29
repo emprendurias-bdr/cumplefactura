@@ -27,7 +27,7 @@ use crate::domain::invoice::{Invoice, InvoiceLine};
 use crate::domain::product::Product;
 use crate::domain::settings::{AppSettings, AppSettingsInput};
 use crate::services::audit::AuditEvent;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fs;
@@ -56,6 +56,13 @@ pub use payments::*;
 pub use products::*;
 pub use recurring::*;
 pub use settings::*;
+
+/// Transacción de escritura `IMMEDIATE`: toma el bloqueo de escritura al empezar, así
+/// leer el último hash de auditoría e insertar el evento no se cruza con otra instancia
+/// de la app sobre la misma base. El cambio auditado y su evento van siempre en una.
+pub fn write_tx(conn: &Connection) -> Result<Transaction<'_>, String> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(db_error)
+}
 
 pub struct AppState {
     pub conn: Mutex<Connection>,
@@ -158,6 +165,12 @@ pub fn migrations() -> Vec<Migration> {
             name: "instantanea_partes",
             sql: include_str!("migrations/016_instantanea_partes.sql"),
         },
+        Migration {
+            // Rama S nació con el número 14; renumerada al integrar con N (13-16 ya usados).
+            version: 17,
+            name: "estado_envio",
+            sql: include_str!("migrations/017_estado_envio.sql"),
+        },
     ]
 }
 
@@ -228,6 +241,28 @@ impl ListPagination {
 
     fn offset(&self) -> i64 {
         self.offset.unwrap_or(0)
+    }
+}
+
+/// Página máxima de los listados.
+const MAX_PAGE: i64 = 500;
+
+/// Recorre todas las páginas de un listado. Las exportaciones lo usan para no
+/// quedarse en las 50 filas de la página por defecto.
+pub fn collect_all_pages<T>(
+    mut page: impl FnMut(ListPagination) -> Result<Vec<T>, String>,
+) -> Result<Vec<T>, String> {
+    let mut all = Vec::new();
+    loop {
+        let rows = page(ListPagination {
+            limit: Some(MAX_PAGE),
+            offset: Some(all.len() as i64),
+        })?;
+        let last = (rows.len() as i64) < MAX_PAGE;
+        all.extend(rows);
+        if last {
+            return Ok(all);
+        }
     }
 }
 

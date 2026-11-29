@@ -2,10 +2,54 @@
 
 use super::*;
 
+/// Estado de la factura mientras la AEAT no confirma su anulación.
+pub const VOID_PENDING: &str = "VoidPending";
+/// Estado de la factura cuando la AEAT rechaza su anulación (decisión 12.1): sigue
+/// vigente fiscalmente; se puede reintentar la anulación o desistir.
+pub const VOID_REJECTED: &str = "VoidRejected";
+/// Código de error de la AEAT cuando el registro de alta a anular no consta allí
+/// (cuadro B «Cuadro Operativa Anulación», ERROR (6) del Diseño de registro VERI*FACTU).
+/// Con este rechazo se propone reenviar con `SinRegistroPrevio=S` (decisión 12.2).
+pub const AEAT_ERROR_REGISTRO_NO_EXISTE: &str = "3002";
+/// `payload_version` de las exportaciones XML de anulación: así se sabe, al guardar
+/// la respuesta de la AEAT, que el envío era una anulación.
+pub const ANULACION_PAYLOAD_VERSION: &str = "verifactu-anulacion-xml-v1";
+
+/// Registra la anulación en la cadena y deja la factura en `VoidPending`. Vale desde
+/// `Issued` o desde `VoidRejected` (reintento tras rechazo).
+/// Solo pasa a `Void` cuando la AEAT acepta el envío (`record_verifactu_submission`).
 // Un argumento por dato del registro de anulación; agruparlos solo movería el problema.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub fn insert_anulacion_record(
     conn: &mut Connection,
+    invoice_id: &str,
+    fiscal_hash: &str,
+    previous_fiscal_hash: Option<&str>,
+    generated_at: &str,
+    xml_path: &str,
+    audit_event: &AuditEvent,
+    reason: &str,
+) -> Result<(), String> {
+    let tx = write_tx(conn)?;
+    insert_anulacion_record_tx(
+        &tx,
+        invoice_id,
+        fiscal_hash,
+        previous_fiscal_hash,
+        generated_at,
+        xml_path,
+        audit_event,
+        reason,
+    )?;
+    tx.commit().map_err(db_error)
+}
+
+/// `insert_anulacion_record` dentro de una transacción ya abierta (`write_tx`), para
+/// confirmar en ella también la exportación del XML y su evento.
+#[allow(clippy::too_many_arguments)]
+pub fn insert_anulacion_record_tx(
+    tx: &Connection,
     invoice_id: &str,
     fiscal_hash: &str,
     previous_fiscal_hash: Option<&str>,
@@ -18,8 +62,6 @@ pub fn insert_anulacion_record(
     if reason.is_empty() {
         return Err("reason_required".to_string());
     }
-    let audit_hash = audit_event.chain_hash();
-    let tx = conn.transaction().map_err(db_error)?;
     let company_id: String = tx
         .query_row(
             "SELECT company_id FROM invoices WHERE id = ?1",
@@ -31,20 +73,21 @@ pub fn insert_anulacion_record(
         .ok_or_else(|| format!("invoice not found: {invoice_id}"))?;
 
     tx.execute(
-        "UPDATE invoices SET status = 'Void', void_reason = ?2 WHERE id = ?1 AND status = 'Issued'",
-        params![invoice_id, reason],
+        "UPDATE invoices SET status = ?3, void_reason = ?2
+         WHERE id = ?1 AND status IN ('Issued', ?4)",
+        params![invoice_id, reason, VOID_PENDING, VOID_REJECTED],
     )
     .map_err(db_error)
     .and_then(|updated| {
         if updated == 1 {
             Ok(())
         } else {
-            Err("invoice must be issued to create anulacion".to_string())
+            Err("invoice must be issued or with rejected anulacion to create anulacion".to_string())
         }
     })?;
 
     insert_fiscal_record_tx(
-        &tx,
+        tx,
         &FiscalRecordInput {
             id: uuid::Uuid::new_v4().to_string(),
             company_id,
@@ -59,31 +102,81 @@ pub fn insert_anulacion_record(
         },
     )?;
 
-    tx.execute(
-        "INSERT INTO audit_events (id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            audit_event.id,
-            audit_event.entity_type,
-            audit_event.entity_id,
-            audit_event.action,
-            audit_event.actor,
-            audit_event.occurred_at,
-            audit_event.payload_hash,
-            audit_event.previous_hash,
-            audit_hash,
-        ],
-    )
-    .map_err(db_error)?;
+    insert_audit_event(tx, audit_event)?;
     // El motivo va en un evento propio, encadenado detrás: `invoice_voided` no cambia.
     let payload = serde_json::json!({ "reason": reason }).to_string();
-    operational_audit(&tx, "invoice", invoice_id, "invoice_void_reason", &payload)?;
-    tx.commit().map_err(db_error)
+    operational_audit(tx, "invoice", invoice_id, "invoice_void_reason", &payload)
+}
+
+/// Evento de auditoría de un cambio o exportación; se guarda el hash de `value` serializado.
+pub fn audit_change(
+    conn: &Connection,
+    entity_type: &str,
+    entity_id: &str,
+    action: &str,
+    value: &impl Serialize,
+) -> Result<(), String> {
+    let payload = serde_json::to_string(value).map_err(|err| format!("audit_payload: {err}"))?;
+    operational_audit(conn, entity_type, entity_id, action, &payload)
+}
+
+/// Exportación auditada: escribe el fichero y, en una sola transacción, lo que haga
+/// `record` (registro de la exportación y su evento). Si la transacción no se confirma,
+/// borra el fichero recién escrito: no queda un fichero exportado sin su evento.
+// shortcut: si la app muere entre escribir y confirmar queda el fichero sin evento; escribir a temporal y renombrar tras el commit si hiciera falta cubrirlo.
+pub fn audited_file_export<W, T>(
+    conn: &Connection,
+    target_path: &str,
+    write: impl FnOnce() -> Result<W, String>,
+    record: impl FnOnce(&Connection, W) -> Result<T, String>,
+) -> Result<T, String> {
+    let written = write()?;
+    let recorded = write_tx(conn).and_then(|tx| {
+        let value = record(&tx, written)?;
+        tx.commit().map_err(db_error)?;
+        Ok(value)
+    });
+    if recorded.is_err() {
+        let _ = fs::remove_file(target_path);
+    }
+    recorded
+}
+
+/// Eventos de auditoría en orden de cadena (el de `latest_audit_hash`) con su hash guardado.
+/// La cadena sigue el orden de inserción (`rowid`), no `occurred_at`: si el reloj del
+/// equipo retrocede, el orden no cambia. `VACUUM INTO` (copias) conserva ese orden.
+pub fn list_audit_events_for_verification(
+    conn: &Connection,
+) -> Result<Vec<(AuditEvent, String)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash
+             FROM audit_events ORDER BY rowid ASC",
+        )
+        .map_err(db_error)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                AuditEvent {
+                    id: row.get(0)?,
+                    entity_type: row.get(1)?,
+                    entity_id: row.get(2)?,
+                    action: row.get(3)?,
+                    actor: row.get(4)?,
+                    occurred_at: row.get(5)?,
+                    payload_hash: row.get(6)?,
+                    previous_hash: row.get(7)?,
+                },
+                row.get(8)?,
+            ))
+        })
+        .map_err(db_error)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
 }
 
 pub fn latest_audit_hash(conn: &Connection) -> Result<Option<String>, String> {
     conn.query_row(
-        "SELECT hash FROM audit_events ORDER BY occurred_at DESC, rowid DESC LIMIT 1",
+        "SELECT hash FROM audit_events ORDER BY rowid DESC LIMIT 1",
         [],
         |row| row.get(0),
     )
@@ -150,10 +243,13 @@ pub struct FiscalRecordVerificationRow {
     pub fiscal_hash: String,
     pub previous_fiscal_hash: Option<String>,
     pub xml_path: Option<String>,
+    /// `created` · `accepted` · `rejected` (anulaciones, según la respuesta AEAT).
+    pub record_status: String,
 }
 
+/// Todos los eventos (todas las páginas).
 pub fn list_audit_events(conn: &Connection) -> Result<Vec<AuditSummary>, String> {
-    list_audit_events_paginated(conn, ListPagination::default())
+    collect_all_pages(|page| list_audit_events_paginated(conn, page))
 }
 
 pub fn list_audit_events_paginated(
@@ -164,7 +260,7 @@ pub fn list_audit_events_paginated(
     let mut stmt = conn
         .prepare(
             "SELECT id, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash
-             FROM audit_events ORDER BY occurred_at DESC, rowid DESC
+             FROM audit_events ORDER BY rowid DESC
              LIMIT ?1 OFFSET ?2",
         )
         .map_err(db_error)?;
@@ -185,8 +281,9 @@ pub fn list_audit_events_paginated(
     rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
 }
 
+/// Todos los registros fiscales (todas las páginas).
 pub fn list_fiscal_records(conn: &Connection) -> Result<Vec<FiscalRecordSummary>, String> {
-    list_fiscal_records_paginated(conn, ListPagination::default())
+    collect_all_pages(|page| list_fiscal_records_paginated(conn, page))
 }
 
 pub fn list_fiscal_records_paginated(
@@ -196,8 +293,11 @@ pub fn list_fiscal_records_paginated(
     let pagination = pagination.normalized()?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, company_id, invoice_id, record_type, generated_at, fiscal_hash, previous_fiscal_hash, xml_path, status
-             FROM fiscal_records ORDER BY generated_at DESC, rowid DESC
+            "SELECT fr.id, fr.company_id, fr.invoice_id, fr.record_type, fr.generated_at, fr.fiscal_hash,
+                    fr.previous_fiscal_hash, fr.xml_path, COALESCE(ao.status, fr.status)
+             FROM fiscal_records fr
+             LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
+             ORDER BY fr.generated_at DESC, fr.rowid DESC
              LIMIT ?1 OFFSET ?2",
         )
         .map_err(db_error)?;
@@ -226,8 +326,10 @@ pub fn list_fiscal_records_for_verification(
         .prepare(
             "SELECT fr.id, fr.company_id, COALESCE(i.issuer_tax_id, c.tax_id), fr.invoice_id, i.kind, i.rectification_reason_code, i.series, i.number, i.status,
                     i.tax_cents, i.total_cents, i.fiscal_hash, i.issued_at, fr.record_type,
-                    fr.generated_at, fr.fiscal_hash, fr.previous_fiscal_hash, fr.xml_path, i.num_serie
+                    fr.generated_at, fr.fiscal_hash, fr.previous_fiscal_hash, fr.xml_path, i.num_serie,
+                    COALESCE(ao.status, fr.status)
              FROM fiscal_records fr
+             LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
              JOIN companies c ON c.id = fr.company_id
              JOIN invoices i ON i.id = fr.invoice_id
              ORDER BY fr.company_id ASC, fr.generated_at ASC, fr.rowid ASC",
@@ -254,6 +356,7 @@ pub fn list_fiscal_records_for_verification(
                 fiscal_hash: row.get(15)?,
                 previous_fiscal_hash: row.get(16)?,
                 xml_path: row.get(17)?,
+                record_status: row.get(19)?,
             })
         })
         .map_err(db_error)?;
@@ -318,6 +421,7 @@ pub fn verifactu_xml_already_accepted(conn: &Connection, xml_sha256: &str) -> Re
 }
 
 /// Respuesta AEAT a guardar como evidencia del envío.
+#[derive(Clone, Copy)]
 pub struct VerifactuSubmissionRecord<'a> {
     pub invoice_id: &'a str,
     pub fiscal_export_id: &'a str,
@@ -331,8 +435,8 @@ pub fn insert_verifactu_submission(
     let id = uuid::Uuid::new_v4().to_string();
     let response = record.response;
     conn.execute(
-        "INSERT INTO verifactu_submissions (id, invoice_id, fiscal_export_id, endpoint_name, xml_sha256, status, csv, estado_envio, estado_registro, codigo_error, descripcion_error, tiempo_espera_envio_seconds, submitted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        "INSERT INTO verifactu_submissions (id, invoice_id, fiscal_export_id, endpoint_name, xml_sha256, status, csv, estado_envio, estado_registro, codigo_error, descripcion_error, tiempo_espera_envio_seconds, submitted_at, http_status, soap_fault, errores_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             id,
             record.invoice_id,
@@ -347,10 +451,259 @@ pub fn insert_verifactu_submission(
             response.descripcion_error,
             response.tiempo_espera_envio_seconds.map(|value| value as i64),
             chrono::Utc::now().to_rfc3339(),
+            response.http_status,
+            response.soap_fault,
+            serde_json::to_string(&response.errores).map_err(|err| err.to_string())?,
         ],
     )
     .map_err(db_error)?;
     Ok(id)
+}
+
+/// Guarda el intento de envío y, si era una anulación, aplica la respuesta en la
+/// misma transacción:
+/// - aceptada (con o sin errores): factura `Void`, resultado `accepted`;
+/// - rechazada: factura `VoidRejected` («Anulación rechazada», visible; decisión 12.1),
+///   resultado `rejected`; la auditoría guarda los códigos de error. El registro sigue en
+///   la cadena (es el «registro anterior generado en este sistema informático», Diseño
+///   de registro VERI*FACTU, hojas 2 y 3, `RegistroAnterior`) y la siguiente anulación
+///   sale con `RechazoPrevio=S` (hoja 3 y cuadro B «Anulación por rechazo»);
+/// - sin confirmar (`transport_error`): nada cambia, sigue «anulación pendiente».
+pub fn record_verifactu_submission(
+    conn: &mut Connection,
+    record: VerifactuSubmissionRecord,
+) -> Result<String, String> {
+    let tx = write_tx(conn)?;
+    let id = insert_verifactu_submission(&tx, record)?;
+    // Cada envío que llega a salir hacia la AEAT queda en la auditoría con su resultado.
+    let response = record.response;
+    audit_change(
+        &tx,
+        "invoice",
+        record.invoice_id,
+        "verifactu_submitted",
+        &serde_json::json!({
+            "submission_id": id,
+            "fiscal_export_id": record.fiscal_export_id,
+            "endpoint_name": response.endpoint_name,
+            "status": response.status,
+            "csv": response.csv,
+            "codigo_error": response.codigo_error,
+        }),
+    )?;
+    let is_anulacion = tx
+        .query_row(
+            "SELECT payload_version = ?2 FROM fiscal_exports WHERE id = ?1",
+            params![record.fiscal_export_id, ANULACION_PAYLOAD_VERSION],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()
+        .map_err(db_error)?
+        .unwrap_or(false);
+    let outcome = match record.response.status.as_str() {
+        "accepted" | "accepted_with_errors" => Some(("Void", "accepted", "invoice_void_accepted")),
+        "rejected" => Some((VOID_REJECTED, "rejected", "invoice_void_rejected")),
+        _ => None,
+    };
+    if let (true, Some((invoice_status, record_status, action))) = (is_anulacion, outcome) {
+        let updated = tx
+            .execute(
+                "UPDATE invoices SET status = ?2 WHERE id = ?1 AND status = ?3",
+                params![record.invoice_id, invoice_status, VOID_PENDING],
+            )
+            .map_err(db_error)?;
+        // Sin anulación pendiente (p. ej. reenvío ya resuelto): solo queda el intento guardado.
+        if updated == 1 {
+            // `fiscal_records` es inalterable: el resultado va a `anulacion_outcomes`.
+            tx.execute(
+                "INSERT INTO anulacion_outcomes (fiscal_record_id, invoice_id, status, submission_id, decided_at)
+                 SELECT fr.id, fr.invoice_id, ?2, ?3, ?4
+                 FROM fiscal_records fr
+                 LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
+                 WHERE fr.invoice_id = ?1 AND fr.record_type = 'Anulacion' AND ao.fiscal_record_id IS NULL
+                 ORDER BY fr.generated_at DESC, fr.rowid DESC LIMIT 1",
+                params![
+                    record.invoice_id,
+                    record_status,
+                    id,
+                    chrono::Utc::now().to_rfc3339()
+                ],
+            )
+            .map_err(db_error)?;
+            let payload = serde_json::json!({
+                "submission_id": id,
+                "codigo_error": record.response.codigo_error,
+                "descripcion_error": record.response.descripcion_error,
+                "errores": record.response.errores,
+            })
+            .to_string();
+            operational_audit(&tx, "invoice", record.invoice_id, action, &payload)?;
+        }
+    }
+    tx.commit().map_err(db_error)?;
+    Ok(id)
+}
+
+/// Exportación XML de la anulación pendiente de la factura (la última exportada), con
+/// la ruta de su XML. `None` si la factura no está en `VoidPending`. Permite reenviar
+/// tras reiniciar la app: la anulación no se puede volver a exportar mientras está pendiente.
+pub fn pending_anulacion_export(
+    conn: &Connection,
+    invoice_id: &str,
+) -> Result<Option<(String, String, String)>, String> {
+    conn.query_row(
+        "SELECT fe.id, fr.xml_path, fe.payload_hash
+         FROM invoices i
+         JOIN fiscal_exports fe ON fe.invoice_id = i.id AND fe.payload_version = ?2
+         JOIN fiscal_records fr ON fr.invoice_id = i.id AND fr.record_type = 'Anulacion'
+         WHERE i.id = ?1 AND i.status = ?3 AND fr.xml_path IS NOT NULL
+         ORDER BY fe.created_at DESC, fe.rowid DESC, fr.generated_at DESC, fr.rowid DESC
+         LIMIT 1",
+        params![invoice_id, ANULACION_PAYLOAD_VERSION, VOID_PENDING],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()
+    .map_err(db_error)
+}
+
+/// Comprueba que una exportación de anulación es la de la anulación pendiente: un XML
+/// de anulación antiguo (ya rechazado o resuelto) no se puede reenviar, porque su
+/// respuesta se aplicaría a otra anulación. Las exportaciones de alta pasan sin más.
+pub fn check_anulacion_export_is_current(
+    conn: &Connection,
+    export_id: &str,
+    invoice_id: &str,
+) -> Result<(), String> {
+    let is_anulacion: bool = conn
+        .query_row(
+            "SELECT payload_version = ?2 FROM fiscal_exports WHERE id = ?1",
+            params![export_id, ANULACION_PAYLOAD_VERSION],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(db_error)?
+        .unwrap_or(false);
+    if !is_anulacion {
+        return Ok(());
+    }
+    match pending_anulacion_export(conn, invoice_id)? {
+        Some((current, _, _)) if current == export_id => Ok(()),
+        _ => Err("anulacion_not_pending".to_string()),
+    }
+}
+
+/// Desistir de una anulación rechazada (decisión 12.1): la factura vuelve a `Issued`
+/// y queda constancia en la auditoría (`invoice_void_desisted`). El registro rechazado
+/// y su resultado en `anulacion_outcomes` no cambian (ambos son inalterables).
+pub fn desist_rejected_anulacion(conn: &mut Connection, invoice_id: &str) -> Result<(), String> {
+    let tx = write_tx(conn)?;
+    let updated = tx
+        .execute(
+            "UPDATE invoices SET status = 'Issued', void_reason = NULL WHERE id = ?1 AND status = ?2",
+            params![invoice_id, VOID_REJECTED],
+        )
+        .map_err(db_error)?;
+    if updated != 1 {
+        return Err("anulacion_not_rejected".to_string());
+    }
+    let fiscal_record_id: Option<String> = tx
+        .query_row(
+            "SELECT ao.fiscal_record_id FROM anulacion_outcomes ao
+             JOIN fiscal_records fr ON fr.id = ao.fiscal_record_id
+             WHERE ao.invoice_id = ?1 AND ao.status = 'rejected'
+             ORDER BY fr.generated_at DESC, fr.rowid DESC LIMIT 1",
+            params![invoice_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(db_error)?;
+    let payload = serde_json::json!({ "fiscal_record_id": fiscal_record_id }).to_string();
+    operational_audit(
+        &tx,
+        "invoice",
+        invoice_id,
+        "invoice_void_desisted",
+        &payload,
+    )?;
+    tx.commit().map_err(db_error)
+}
+
+/// Rechazo de la última anulación de la factura, para la ficha y para proponer
+/// `SinRegistroPrevio=S`.
+#[derive(Debug, Clone, Serialize)]
+pub struct AnulacionRejection {
+    pub submission_id: String,
+    pub submitted_at: String,
+    pub codigo_error: Option<String>,
+    pub descripcion_error: Option<String>,
+    pub errores: Vec<fiscal_contract::messages::ErrorRegistro>,
+    /// La AEAT dice que el alta no consta: se propone `SinRegistroPrevio=S` (decisión 12.2).
+    pub propose_sin_registro_previo: bool,
+}
+
+/// Rechazo de la última anulación de la factura; `None` si la última no fue rechazada.
+pub fn latest_anulacion_rejection(
+    conn: &Connection,
+    invoice_id: &str,
+) -> Result<Option<AnulacionRejection>, String> {
+    let row: Option<(String, String, Option<String>, Option<String>, String)> = conn
+        .query_row(
+            "SELECT s.id, s.submitted_at, s.codigo_error, s.descripcion_error, s.errores_json
+             FROM fiscal_records fr
+             JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
+             JOIN verifactu_submissions s ON s.id = ao.submission_id
+             WHERE fr.invoice_id = ?1 AND fr.record_type = 'Anulacion' AND ao.status = 'rejected'
+               AND fr.rowid = (SELECT rowid FROM fiscal_records
+                               WHERE invoice_id = ?1 AND record_type = 'Anulacion'
+                               ORDER BY generated_at DESC, rowid DESC LIMIT 1)",
+            params![invoice_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_error)?;
+    Ok(row.map(
+        |(submission_id, submitted_at, codigo_error, descripcion_error, errores_json)| {
+            let errores: Vec<fiscal_contract::messages::ErrorRegistro> =
+                serde_json::from_str(&errores_json).unwrap_or_default();
+            let propose_sin_registro_previo = codigo_error.as_deref()
+                == Some(AEAT_ERROR_REGISTRO_NO_EXISTE)
+                || errores
+                    .iter()
+                    .any(|e| e.codigo.as_deref() == Some(AEAT_ERROR_REGISTRO_NO_EXISTE));
+            AnulacionRejection {
+                submission_id,
+                submitted_at,
+                codigo_error,
+                descripcion_error,
+                errores,
+                propose_sin_registro_previo,
+            }
+        },
+    ))
+}
+
+/// `true` si la última anulación de la factura fue rechazada por la AEAT: la nueva
+/// debe llevar `RechazoPrevio=S`.
+pub fn latest_anulacion_rejected(conn: &Connection, invoice_id: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT COALESCE(ao.status, fr.status) FROM fiscal_records fr
+         LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
+         WHERE fr.invoice_id = ?1 AND fr.record_type = 'Anulacion'
+         ORDER BY fr.generated_at DESC, fr.rowid DESC LIMIT 1",
+        params![invoice_id],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map(|status| status.as_deref() == Some("rejected"))
+    .map_err(db_error)
 }
 
 /// Fila de `verifactu_submissions` para la interfaz (`verifactu_submission_list`).
@@ -369,6 +722,9 @@ pub struct VerifactuSubmissionSummary {
     pub descripcion_error: Option<String>,
     pub tiempo_espera_envio_seconds: Option<i64>,
     pub submitted_at: String,
+    pub http_status: Option<i64>,
+    pub soap_fault: Option<String>,
+    pub errores: Vec<fiscal_contract::messages::ErrorRegistro>,
 }
 
 /// Respuestas guardadas, de la más reciente a la más antigua; opcionalmente de una factura.
@@ -378,7 +734,7 @@ pub fn list_verifactu_submissions(
 ) -> Result<Vec<VerifactuSubmissionSummary>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, invoice_id, fiscal_export_id, endpoint_name, xml_sha256, status, csv, estado_envio, estado_registro, codigo_error, descripcion_error, tiempo_espera_envio_seconds, submitted_at
+            "SELECT id, invoice_id, fiscal_export_id, endpoint_name, xml_sha256, status, csv, estado_envio, estado_registro, codigo_error, descripcion_error, tiempo_espera_envio_seconds, submitted_at, http_status, soap_fault, errores_json
              FROM verifactu_submissions
              WHERE ?1 IS NULL OR invoice_id = ?1
              ORDER BY submitted_at DESC, rowid DESC",
@@ -400,6 +756,10 @@ pub fn list_verifactu_submissions(
                 descripcion_error: row.get(10)?,
                 tiempo_espera_envio_seconds: row.get(11)?,
                 submitted_at: row.get(12)?,
+                http_status: row.get(13)?,
+                soap_fault: row.get(14)?,
+                // Un JSON ilegible no debe ocultar el envío: se lista sin errores detallados.
+                errores: serde_json::from_str(&row.get::<_, String>(15)?).unwrap_or_default(),
             })
         })
         .map_err(db_error)?;
@@ -668,7 +1028,7 @@ pub fn previous_issued_invoice_link(
 }
 
 pub(super) fn insert_fiscal_record_tx(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     record: &FiscalRecordInput,
 ) -> Result<(), String> {
     tx.execute(

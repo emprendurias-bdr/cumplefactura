@@ -113,6 +113,7 @@ export function installTauriMock(page, seed = null) {
       return {
         valid: true,
         total_records: state.fiscalRecords.length,
+        audit_total_events: state.audit.length,
         issue_count: 0,
         last_hash_by_company: head ? [{ company_id: head.company_id, last_hash: head.fiscal_hash }] : [],
         issues: [],
@@ -389,6 +390,13 @@ export function installTauriMock(page, seed = null) {
         if (!String(args.reason || "").trim()) throw "reason_required";
         state.invoices = state.invoices.map((inv) => (inv.id === args.invoiceId ? { ...inv, status: "Void" } : inv));
         return { target_path: args.targetPath, status: "draft-created-xsd-valid", xsd_validated: true, export_id: id("export"), xml_sha256: hex(98), xml_bytes: 1024, notes: ["browser smoke mock"] };
+      },
+      invoice_anulacion_rejection: () => null,
+      invoice_void_desist: (args) => {
+        const inv = state.invoices.find((item) => item.id === args.invoiceId);
+        if (inv?.status !== "VoidRejected") throw "anulacion_not_rejected";
+        state.invoices = state.invoices.map((item) => (item.id === args.invoiceId ? { ...item, status: "Issued" } : item));
+        return null;
       },
       verifactu_submit_preflight: (args) => {
         const needsPassword = state.settings.certificate_password_mode !== "env" && !args.input.certificate_password;

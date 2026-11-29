@@ -10,7 +10,7 @@ use crate::domain::tax::VatTreatment;
 use crate::services::verifactu;
 
 pub fn insert_invoice_draft(conn: &mut Connection, invoice: &Invoice) -> Result<(), String> {
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     insert_invoice(&tx, invoice, None)?;
     tx.commit().map_err(db_error)
 }
@@ -34,7 +34,8 @@ pub fn issue_invoice(
     // Valida el borrador antes de tocar la secuencia.
     Invoice::draft(input.draft.clone())?;
 
-    let tx = conn.transaction().map_err(db_error)?;
+    // S2b: IMMEDIATE, el bloqueo de escritura se toma antes de leer número y eslabón previo.
+    let tx = write_tx(conn)?;
     input.number = reserve_invoice_number_tx(
         &tx,
         &input.draft.company_id,
@@ -179,7 +180,7 @@ pub fn insert_issued_invoice_from_draft(
         .issued_at
         .clone()
         .ok_or_else(|| "issued invoice missing issued_at".to_string())?;
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     insert_issued_invoice_tx(
         &tx,
         &invoice,
@@ -226,7 +227,6 @@ fn insert_issued_invoice_tx(
     if invoice.num_serie.is_none() {
         return Err("issued invoice missing num_serie".to_string());
     }
-    let audit_hash = audit_event.chain_hash();
     if let Some(source_invoice_id) = &invoice.rectifies_invoice_id {
         let updated = tx
             .execute(
@@ -242,6 +242,9 @@ fn insert_issued_invoice_tx(
     insert_invoice(tx, invoice, Some(fiscal_hash))?;
     tx.execute(SNAPSHOT_PARTIES_SQL, params![invoice.id])
         .map_err(db_error)?;
+    // Antes de `consume_draft`: el evento lleva como eslabón previo el último hash leído al
+    // empezar, y consumir el borrador añade eventos propios (albaranes facturados).
+    insert_audit_event(tx, audit_event)?;
     // Antes del XML: el borrador aporta la marca de recapitulativa, que cambia `FechaOperacion`.
     if let Some(draft_id) = draft_id {
         consume_draft(tx, draft_id, invoice)?;
@@ -281,22 +284,6 @@ fn insert_issued_invoice_tx(
             created_at: chrono::Utc::now().to_rfc3339(),
         },
     )?;
-    tx.execute(
-        "INSERT INTO audit_events (id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            audit_event.id,
-            audit_event.entity_type,
-            audit_event.entity_id,
-            audit_event.action,
-            audit_event.actor,
-            audit_event.occurred_at,
-            audit_event.payload_hash,
-            audit_event.previous_hash,
-            audit_hash,
-        ],
-    )
-    .map_err(db_error)?;
     Ok(())
 }
 
@@ -387,7 +374,7 @@ pub fn update_invoice_draft(
     draft_id: &str,
     input: InvoiceDraftInput,
 ) -> Result<Invoice, String> {
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     let (status, company_id, created_at): (String, String, String) = tx
         .query_row(
             "SELECT status, company_id, created_at FROM invoices WHERE id = ?1",
@@ -557,7 +544,10 @@ impl InvoiceListFilters {
     fn normalized(self) -> Result<Self, String> {
         let status = clean_optional(self.status);
         if let Some(value) = &status {
-            if !matches!(value.as_str(), "Draft" | "Issued" | "Void" | "Rectified") {
+            if !matches!(
+                value.as_str(),
+                "Draft" | "Issued" | "VoidPending" | "VoidRejected" | "Void" | "Rectified"
+            ) {
                 return Err(format!("unsupported invoice status: {value}"));
             }
         }
@@ -579,15 +569,17 @@ impl InvoiceListFilters {
     }
 }
 
+#[cfg(test)]
 pub fn list_invoices(conn: &Connection) -> Result<Vec<InvoiceSummary>, String> {
     list_invoices_filtered(conn, InvoiceListFilters::default())
 }
 
+/// Todas las facturas que cumplen los filtros (todas las páginas).
 pub fn list_invoices_filtered(
     conn: &Connection,
     filters: InvoiceListFilters,
 ) -> Result<Vec<InvoiceSummary>, String> {
-    list_invoices_filtered_paginated(conn, filters, ListPagination::default())
+    collect_all_pages(|page| list_invoices_filtered_paginated(conn, filters.clone(), page))
 }
 
 pub fn list_invoices_filtered_paginated(

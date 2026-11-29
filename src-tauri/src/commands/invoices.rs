@@ -9,6 +9,7 @@ use crate::db::{
 use crate::domain::company::format_invoice_number;
 use crate::domain::invoice::{Invoice, InvoiceDraftInput, InvoiceIssueInput, IssuedInvoice};
 use crate::domain::require;
+use crate::services::audit;
 use crate::services::pdf;
 use crate::services::qr::QrEnvironment;
 use crate::services::verifactu;
@@ -77,6 +78,11 @@ pub fn invoice_issue(
         db::check_commercial_links_for_issue(&conn, draft_id, &input.draft.customer_id)?;
     }
     db::check_price_pending_for_issue(&conn, draft_id.as_deref(), &input.draft)?;
+    // S2: actor y eslabón previo salen del backend; lo que mande la interfaz se ignora.
+    // `issue_invoice` lee el último hash de auditoría dentro de su transacción si llega `None`.
+    let mut input = input;
+    input.actor = audit::system_actor();
+    input.previous_audit_hash = None;
     require("actor", &input.actor)?;
     require("issued_at", &input.issued_at)?;
     // N4: el XML de alta se archiva en `<app_data>/registros` al emitir.
@@ -139,6 +145,19 @@ pub fn invoice_export_pdf(
     let conn = state.lock()?;
     let invoice = db::invoice_pdf_data(&conn, &invoice_id)?;
     let qr_environment = QrEnvironment::parse(&db::get_app_settings(&conn)?.qr_environment)?;
-    pdf::write_invoice_pdf(&target_path, &invoice, qr_environment)?;
+    db::audited_file_export(
+        &conn,
+        &target_path,
+        || pdf::write_invoice_pdf(&target_path, &invoice, qr_environment),
+        |tx, _| {
+            db::audit_change(
+                tx,
+                "invoice",
+                &invoice_id,
+                "pdf_exported",
+                &serde_json::json!({ "target_path": target_path }),
+            )
+        },
+    )?;
     Ok(target_path)
 }

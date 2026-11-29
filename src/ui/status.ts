@@ -17,6 +17,10 @@ const INVOICE: Record<string, Status> = {
   Draft: s("warn", "estado.borrador"),
   Issued: s("ok", "estado.emitida"),
   Rectified: s("info", "estado.rectificada"),
+  // S1: la anulación está registrada, pero la AEAT aún no la ha aceptado.
+  VoidPending: s("warn", "estado.anulacionPendiente"),
+  // S1b (decisión 12.1): la AEAT rechazó la anulación; la factura sigue vigente.
+  VoidRejected: s("err", "estado.anulacionRechazada"),
   Void: s("neu", "estado.anulada"),
 };
 
@@ -50,6 +54,9 @@ export const documentStatus = (status: string) => DOCUMENT[status] ?? UNKNOWN;
 export const recordType = (type: string) =>
   type.toLowerCase() === "alta" ? s("info", "estado.alta") : s("neu", "estado.anulacion");
 /** Sin verificación → «Sin comprobar»; sin registros → «Sin registros»: nunca ok sin evidencia. */
+/** Registros fiscales + eventos de auditoría verificados (ambas cadenas cuentan para «sin registros»). */
+export const chainSize = (chain: { total_records: number; audit_total_events: number } | null | undefined) =>
+  chain ? chain.total_records + chain.audit_total_events : undefined;
 export const chainStatus = (valid: boolean | null | undefined, records?: number) =>
   valid == null
     ? s("neu", "estado.sinComprobar")

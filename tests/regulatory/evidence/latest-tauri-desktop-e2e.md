@@ -1,6 +1,6 @@
 # CumpleFactura Tauri desktop E2E
 
-- Generated: 2026-11-29T17:14:36.735Z
+- Generated: 2026-11-29T20:00:44.582Z
 - Status: passed
 - Mode: real
 - Release exe: `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\_target_rc\release\cumplefactura.exe`

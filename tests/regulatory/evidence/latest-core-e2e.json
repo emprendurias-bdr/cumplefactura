@@ -14,7 +14,7 @@
     "csv_export_created": true,
     "draft_persisted": true,
     "fiscal_chain_valid": true,
-    "fiscal_export_id": "b0a090a3-8349-4ef0-9829-2184d1dbce8a",
+    "fiscal_export_id": "8b528405-647f-4603-96a9-025c02adeb79",
     "fiscal_records": 1,
     "invoice_series_preview": "VENDI202607",
     "issued_invoice_persisted": true,
@@ -24,11 +24,11 @@
     "sqlite_real": true,
     "submission_mode": "verifactu_unsigned_mtls",
     "transmission_status": "not_submitted",
-    "xml_sha256": "8A7BC571B3884D055A1EA70913A564F6CF5FBEC874A4587121B05B74F505FF08",
+    "xml_sha256": "7F83EAC1ACA7C14F2D58A902D77ADF1FE23C41F7E5063B0801BC57493597DD1F",
     "xml_xsd_validated": true
   },
   "flow": "SQLite real -> company/customer -> draft -> reserved sequence -> issued invoice -> AEAT hash -> audit/fiscal chain -> VERI*FACTU XML XSD -> PDF/JSON/CSV/audit export -> xml_exported (unsigned VERI*FACTU, ready for sidecar)",
-  "generated_at": "2026-11-29T17:13:41.604582400+00:00",
+  "generated_at": "2026-11-29T19:59:39.202850700+00:00",
   "limits": [
     "Core E2E uses in-memory SQLite and local files.",
     "It exercises Rust domain/db/services, not the Tauri window event loop.",

@@ -1,6 +1,6 @@
 # CumpleFactura sidecar smoke
 
-- Generated: 2026-11-29T17:13:09.831Z
+- Generated: 2026-11-29T19:59:05.646Z
 - Status: passed
 - Binary: `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\_target_rc\release\cumplefactura-sidecar.exe`
 

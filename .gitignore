@@ -33,3 +33,9 @@ src-tauri/gen/schemas/linux-schema.json
 
 # Capturas que genera tools/verify-modes-visual.mjs: se publican fuera del repo.
 docs/ux/f2/
+
+# Evidencia con fecha de cada ejecución (la que versiona el repo es latest-*).
+tests/regulatory/evidence/browser-smoke-2*.png
+tests/regulatory/evidence/browser-smoke-failure.png
+tests/regulatory/evidence/browser-smoke-vite-*.log
+tests/regulatory/evidence/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*

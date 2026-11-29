@@ -71,6 +71,16 @@ pub fn insert_anulacion_record_tx(
         .optional()
         .map_err(db_error)?
         .ok_or_else(|| format!("invoice not found: {invoice_id}"))?;
+    // El eslabón previo se leyó antes de abrir la transacción: si otra copia de la app añadió un
+    // registro entretanto, la huella apuntaría a un registro que ya no es el último.
+    if let Some((head, _)) = latest_fiscal_record_head(tx, &company_id)? {
+        if previous_fiscal_hash != Some(head.as_str()) {
+            return Err(
+                "fiscal_chain_moved: otro proceso añadió un registro fiscal; repite la operación"
+                    .to_string(),
+            );
+        }
+    }
 
     tx.execute(
         "UPDATE invoices SET status = ?3, void_reason = ?2
@@ -311,7 +321,7 @@ pub fn list_fiscal_records_paginated(
                 generated_at: row.get(4)?,
                 fiscal_hash: row.get(5)?,
                 previous_fiscal_hash: row.get(6)?,
-                xml_path: row.get(7)?,
+                xml_path: resolve_archived_path(conn, row.get(7)?),
                 status: row.get(8)?,
             })
         })
@@ -355,7 +365,7 @@ pub fn list_fiscal_records_for_verification(
                 generated_at: row.get(14)?,
                 fiscal_hash: row.get(15)?,
                 previous_fiscal_hash: row.get(16)?,
-                xml_path: row.get(17)?,
+                xml_path: resolve_archived_path(conn, row.get(17)?),
                 record_status: row.get(19)?,
             })
         })
@@ -560,10 +570,22 @@ pub fn pending_anulacion_export(
          ORDER BY fe.created_at DESC, fe.rowid DESC, fr.generated_at DESC, fr.rowid DESC
          LIMIT 1",
         params![invoice_id, ANULACION_PAYLOAD_VERSION, VOID_PENDING],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
     )
     .optional()
     .map_err(db_error)
+    .map(|found| {
+        found.map(|(id, path, sha)| {
+            let path = resolve_archived_path(conn, Some(path)).unwrap_or_default();
+            (id, path, sha)
+        })
+    })
 }
 
 /// Comprueba que una exportación de anulación es la de la anulación pendiente: un XML
@@ -1020,19 +1042,74 @@ pub fn fiscal_record_link_by_hash(
     .map_err(db_error)
 }
 
-/// N4: ninguna copia archivada se sobrescribe si un registro ya apunta a ella.
-pub fn ensure_archive_path_free(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
-    let used: bool = conn
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM fiscal_records WHERE xml_path = ?1)",
-            params![path.to_string_lossy()],
-            |row| row.get(0),
-        )
-        .map_err(db_error)?;
-    if used {
-        return Err(format!("archived_xml_exists: {}", path.display()));
+/// Carpeta de datos de la app vista desde la base: la base vive en `<datos>/cumplefactura.sqlite3`
+/// (`init_app_state`). `None` en bases en memoria (tests).
+fn data_dir_of(conn: &Connection) -> Option<std::path::PathBuf> {
+    conn.path()
+        .filter(|path| !path.is_empty())
+        .and_then(|path| {
+            std::path::Path::new(path)
+                .parent()
+                .map(|dir| dir.to_path_buf())
+        })
+}
+
+/// N4: `fiscal_records.xml_path` se guarda relativo a la carpeta de datos (`registros/…`) para
+/// que siga valiendo al restaurar una copia en otro equipo o en otra carpeta de datos.
+pub fn archived_path_to_store(conn: &Connection, path: &std::path::Path) -> String {
+    match data_dir_of(conn)
+        .and_then(|dir| path.strip_prefix(&dir).ok().map(|rel| rel.to_path_buf()))
+    {
+        Some(relative) => relative.to_string_lossy().replace('\\', "/"),
+        None => path.to_string_lossy().into_owned(),
     }
-    Ok(())
+}
+
+/// Inversa de `archived_path_to_store`. Las filas con ruta absoluta (anteriores) se leen tal cual.
+pub fn resolve_archived_path(conn: &Connection, stored: Option<String>) -> Option<String> {
+    stored.map(|stored| {
+        let path = std::path::Path::new(&stored);
+        match data_dir_of(conn) {
+            Some(dir) if path.is_relative() => dir.join(path).to_string_lossy().into_owned(),
+            _ => stored,
+        }
+    })
+}
+
+/// N4: ruta libre para una copia archivada. Nunca se pisa un fichero existente ni uno al que
+/// apunte un registro: si `base` está ocupada se prueba `<nombre>-2.xml`, `-3`… Pasa con los
+/// reintentos de anulación (varios registros `Anulacion` de la misma factura) y con series que
+/// solo difieren en lo que `archive_xml_path` sanea (`A/` y `A_`).
+pub fn free_archive_path(
+    conn: &Connection,
+    base: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let stem = base
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    for attempt in 1..=999 {
+        let candidate = if attempt == 1 {
+            base.to_path_buf()
+        } else {
+            base.with_file_name(format!("{stem}-{attempt}.xml"))
+        };
+        // Forma guardada (relativa) y absoluta, por las filas anteriores al cambio.
+        let used: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM fiscal_records WHERE xml_path IN (?1, ?2))",
+                params![
+                    archived_path_to_store(conn, &candidate),
+                    candidate.to_string_lossy()
+                ],
+                |row| row.get(0),
+            )
+            .map_err(db_error)?;
+        if !used && !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err(format!("archived_xml_exists: {}", base.display()))
 }
 
 pub fn rectified_invoice_link(

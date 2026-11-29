@@ -37,6 +37,10 @@ pub enum RectificationMethod {
 pub enum InvoiceStatus {
     Draft,
     Issued,
+    /// S1: anulación registrada, pendiente de que la AEAT la acepte.
+    VoidPending,
+    /// S1: la AEAT rechazó la anulación; la factura sigue vigente.
+    VoidRejected,
     Void,
     Rectified,
 }

@@ -1278,11 +1278,22 @@ fn pending_anulacion(conn: &mut Connection, invoice_id: &str, generated_at: &str
         hash.clone(),
         latest_audit_hash(conn).unwrap(),
     );
+    // Como el comando: encadena al último registro de la empresa (también un intento rechazado).
+    let company_id: String = conn
+        .query_row(
+            "SELECT company_id FROM invoices WHERE id = ?1",
+            params![invoice_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let previous = latest_fiscal_record_hash_for_company(conn, &company_id)
+        .unwrap()
+        .unwrap_or_else(|| "F".repeat(64));
     insert_anulacion_record(
         conn,
         invoice_id,
         &hash,
-        Some(&"F".repeat(64)),
+        Some(&previous),
         generated_at,
         "anulacion.xml",
         &event,
@@ -2029,10 +2040,13 @@ fn n4_issue_archives_alta_xml_with_record_hash() {
             .expect("export xml"),
         xml
     );
-    // Una ruta ya registrada no se reutiliza.
-    assert!(ensure_archive_path_free(&conn, &expected)
-        .expect_err("used")
-        .starts_with("archived_xml_exists"));
+    // Una ruta ya registrada (o ya en disco) no se reutiliza: la siguiente lleva `-2`.
+    assert_eq!(
+        free_archive_path(&conn, &expected).expect("free path"),
+        expected.with_file_name("B00000000_A-2-Alta-2.xml")
+    );
+    // Y nunca se pisa un fichero ya archivado.
+    assert!(crate::services::verifactu::write_archive_xml(&expected, "<otro/>").is_err());
 }
 
 #[test]
@@ -2288,4 +2302,135 @@ fn estado_envio_is_migration_17_and_reaches_databases_with_n_applied() {
         numbers.windows(2).all(|pair| pair[0] < pair[1]),
         "números de migración repetidos o desordenados: {numbers:?}"
     );
+}
+
+/// S1 + ficha: `get_invoice_detail` (comando `invoice_get`) lee facturas en «anulación
+/// pendiente» y «anulación rechazada»; antes fallaba al no conocer esos estados.
+#[test]
+fn invoice_detail_reads_void_pending_and_void_rejected() {
+    let mut conn = memory_conn();
+    let (invoice_id, _) = issued_invoice_with_export(&mut conn);
+    let export_id = pending_anulacion(&mut conn, &invoice_id, "2026-05-28T10:05:00Z");
+    let pending = get_invoice_detail(&conn, &invoice_id).expect("detail pending");
+    assert!(matches!(
+        pending.invoice.status,
+        crate::domain::invoice::InvoiceStatus::VoidPending
+    ));
+    submit_anulacion(&mut conn, &invoice_id, &export_id, "rejected");
+    let rejected = get_invoice_detail(&conn, &invoice_id).expect("detail rejected");
+    assert!(matches!(
+        rejected.invoice.status,
+        crate::domain::invoice::InvoiceStatus::VoidRejected
+    ));
+}
+
+/// La anulación comprueba, dentro de su transacción, que su eslabón previo sigue siendo el
+/// último registro de la empresa (otra copia de la app pudo añadir uno entretanto).
+#[test]
+fn anulacion_with_stale_previous_record_is_rejected() {
+    let mut conn = memory_conn();
+    let (invoice_id, _) = issued_invoice_with_export(&mut conn);
+    pending_anulacion(&mut conn, &invoice_id, "2026-05-28T10:05:00Z");
+    let export_id = pending_anulacion_export(&conn, &invoice_id)
+        .unwrap()
+        .expect("pending")
+        .0;
+    submit_anulacion(&mut conn, &invoice_id, &export_id, "rejected");
+    let event = AuditEvent::invoice_voided(
+        invoice_id.clone(),
+        "tester".to_string(),
+        "D".repeat(64),
+        latest_audit_hash(&conn).unwrap(),
+    );
+    let err = insert_anulacion_record(
+        &mut conn,
+        &invoice_id,
+        &"D".repeat(64),
+        Some(&"F".repeat(64)),
+        "2026-05-28T10:10:00Z",
+        "anulacion-2.xml",
+        &event,
+        "Reintento",
+    )
+    .unwrap_err();
+    assert!(err.starts_with("fiscal_chain_moved"), "{err}");
+}
+
+/// N4: `xml_path` se guarda relativo a la carpeta de datos y se resuelve al leer, así una
+/// copia restaurada en otra carpeta sigue encontrando sus XML archivados.
+#[test]
+fn archived_xml_path_is_stored_relative_to_data_dir() {
+    let dir = std::env::temp_dir().join(format!("cf-relpath-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conn = open_database(&dir.join("cumplefactura.sqlite3")).unwrap();
+    let archived = dir
+        .join("registros")
+        .join("2026")
+        .join("B00000000_A-1-Alta.xml");
+    let stored = archived_path_to_store(&conn, &archived);
+    assert_eq!(stored, "registros/2026/B00000000_A-1-Alta.xml");
+    assert_eq!(
+        resolve_archived_path(&conn, Some(stored)).map(std::path::PathBuf::from),
+        Some(archived.clone())
+    );
+    // Filas antiguas con ruta absoluta: se leen tal cual.
+    let absolute = archived.to_string_lossy().into_owned();
+    assert_eq!(
+        resolve_archived_path(&conn, Some(absolute.clone())),
+        Some(absolute)
+    );
+    drop(conn);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Base de desarrollo creada con una build de la rama S: 1-12 más `estado_envio` registrada
+/// como 14. Al abrirla con cf/rc se mueve a 17 y se aplican 13-16 de N, incluida la 14 real.
+#[test]
+fn database_from_s_branch_build_gets_n_migrations() {
+    let conn = Connection::open_in_memory().expect("memory db");
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations (
+            version INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );",
+    )
+    .unwrap();
+    let all = migrations();
+    for migration in all.iter().filter(|m| m.version <= 12) {
+        conn.execute_batch(migration.sql).unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations (version, name) VALUES (?1, ?2)",
+            params![migration.version, migration.name],
+        )
+        .unwrap();
+    }
+    let estado_envio = all.iter().find(|m| m.name == "estado_envio").unwrap();
+    conn.execute_batch(estado_envio.sql).unwrap();
+    conn.execute(
+        "INSERT INTO schema_migrations (version, name) VALUES (14, 'estado_envio')",
+        [],
+    )
+    .unwrap();
+
+    apply_migrations(&conn).expect("upgrade");
+
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 17);
+    assert_eq!(rows[13], (14, "cliente_id_otro".to_string()));
+    assert_eq!(rows[16], (17, "estado_envio".to_string()));
+    let has_id_type: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('customers') WHERE name = 'id_type'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(has_id_type, 1);
 }

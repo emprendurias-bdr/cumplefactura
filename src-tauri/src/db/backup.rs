@@ -77,24 +77,32 @@ pub fn restore_database(conn: &mut Connection, source: &Path) -> Result<RestoreO
         ));
     let safety_backup_path = safety.to_string_lossy().to_string();
     backup_database(conn, &safety_backup_path)?;
+    // La copia previa lleva también sus XML archivados, como cualquier copia.
+    let mut notes = Vec::new();
+    if let Err(err) = backup_xml_archive(conn, &safety) {
+        notes.push(format!(
+            "XML archivados no copiados en la copia previa: {err}"
+        ));
+    }
+    // N4: los XML archivados de la copia que falten aquí, ANTES de verificar: la verificación
+    // avisa si falta el XML de una anulación. Nunca se sobrescribe uno existente.
+    let archive = xml_archive_backup_dir(source);
+    if archive.is_dir() {
+        let target = db_path.parent().map(|dir| dir.join("registros"));
+        match target.map(|target| copy_missing_files(&archive, &target)) {
+            Some(Ok(copied)) => {
+                notes.push(format!("XML archivados recuperados de la copia: {copied}."))
+            }
+            Some(Err(err)) => notes.push(format!("XML archivados no recuperados: {err}")),
+            None => {}
+        }
+    }
 
     let attempt = replace_and_reopen(conn, &db_path, source)
         .and_then(|()| fiscal_chain::verify(conn).map(|report| report.valid));
     let (chain_ok, reason) = match attempt {
         Ok(true) => {
-            let mut notes = vec!["Base restaurada; cadena fiscal verificada.".to_string()];
-            // N4: los XML archivados de la copia que falten aquí; nunca se sobrescribe uno existente.
-            let archive = xml_archive_backup_dir(source);
-            if archive.is_dir() {
-                let target = db_path.parent().map(|dir| dir.join("registros"));
-                match target.map(|target| copy_missing_files(&archive, &target)) {
-                    Some(Ok(copied)) => {
-                        notes.push(format!("XML archivados recuperados de la copia: {copied}."))
-                    }
-                    Some(Err(err)) => notes.push(format!("XML archivados no recuperados: {err}")),
-                    None => {}
-                }
-            }
+            notes.insert(0, "Base restaurada; cadena fiscal verificada.".to_string());
             return Ok(RestoreOutcome {
                 status: "restored",
                 safety_backup_path,
@@ -112,14 +120,16 @@ pub fn restore_database(conn: &mut Connection, source: &Path) -> Result<RestoreO
     replace_and_reopen(conn, &db_path, &safety).map_err(|err| {
         format!("restore_rollback_failed: {err}; copia previa en {safety_backup_path}")
     })?;
+    notes.insert(0, reason);
+    notes.insert(
+        1,
+        "Se ha vuelto a la base anterior desde la copia previa.".to_string(),
+    );
     Ok(RestoreOutcome {
         status: "rolled_back",
         safety_backup_path,
         chain_ok,
-        notes: vec![
-            reason,
-            "Se ha vuelto a la base anterior desde la copia previa.".to_string(),
-        ],
+        notes,
     })
 }
 

@@ -293,6 +293,15 @@ pub(crate) fn apply_migrations(conn: &Connection) -> Result<(), rusqlite::Error>
             applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );",
     )?;
+    // Bases creadas con builds de la rama S antes de integrarla: `estado_envio` quedó registrada
+    // como 14, el número que en cf/rc es `cliente_id_otro`. Se mueve a 17 (su número actual) para
+    // que el bucle aplique la 14 real; sin esto la 14 de N no se aplicaría nunca.
+    conn.execute(
+        "UPDATE schema_migrations SET version = 17
+         WHERE version = 14 AND name = 'estado_envio'
+           AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 17)",
+        [],
+    )?;
 
     for migration in migrations() {
         let applied = conn

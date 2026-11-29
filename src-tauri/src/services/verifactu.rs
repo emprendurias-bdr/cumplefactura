@@ -113,14 +113,19 @@ pub fn archive_xml_path(
         ))
 }
 
-/// Escribe la copia archivada. A diferencia de `write_xml`, sobrescribe: el llamador ya comprobó
-/// (`db::ensure_archive_path_free`) que ningún registro usa esa ruta, así que un fichero previo
-/// solo puede ser el resto de una emisión que hizo rollback.
+/// Escribe la copia archivada. Nunca sobrescribe: la ruta sale de `db::free_archive_path`, y si
+/// aun así existe (otra copia de la app escribiendo a la vez) falla en vez de pisar un registro.
 pub fn write_archive_xml(path: &Path, xml: &str) -> Result<(), String> {
+    use std::io::Write;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("XML archive directory error: {err}"))?;
     }
-    fs::write(path, xml).map_err(|err| format!("XML archive write error: {err}"))
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(xml.as_bytes()))
+        .map_err(|err| format!("XML archive write error: {err}"))
 }
 
 /// Alta + validación XSD; si falla, borra el XML escrito.

@@ -91,8 +91,9 @@ pub fn register_payment(conn: &mut Connection, input: PaymentInput) -> Result<Pa
                 .optional()
                 .map_err(db_error)?
                 .ok_or_else(|| "not_found".to_string())?;
-            // Un borrador solo recibe cobros heredados de su proforma.
-            if !matches!(status.as_str(), "Issued" | "Rectified") {
+            // Un borrador solo recibe cobros heredados de su proforma. Con la anulación rechazada
+            // por la AEAT la factura sigue vigente y se cobra igual.
+            if !matches!(status.as_str(), "Issued" | "Rectified" | "VoidRejected") {
                 return Err("invoice_not_issued".to_string());
             }
             ("invoice", id, total, invoice_paid_cents(&tx, id)?)

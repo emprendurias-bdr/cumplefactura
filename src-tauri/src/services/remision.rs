@@ -217,12 +217,29 @@ impl Queue<'_> {
                 None => {
                     std::fs::create_dir_all(self.xml_dir)
                         .map_err(|err| format!("remision_dir_error: {err}"))?;
-                    (self.write_alta_xml)(&conn, &item.invoice_id, &path_text)?;
-                    let export = verifactu_submit::record_xml_export(
+                    // Un XML sin su exportación es el resto de un intento fallido: se regenera.
+                    let _ = std::fs::remove_file(&path);
+                    // S2b: exportación y su evento en una transacción; sin commit no queda el XML.
+                    let export = db::audited_file_export(
                         &conn,
-                        &item.invoice_id,
                         &path_text,
-                        verifactu_submit::PAYLOAD_VERSION,
+                        || (self.write_alta_xml)(&conn, &item.invoice_id, &path_text),
+                        |tx, ()| {
+                            let export = verifactu_submit::record_xml_export(
+                                tx,
+                                &item.invoice_id,
+                                &path_text,
+                                verifactu_submit::PAYLOAD_VERSION,
+                            )?;
+                            db::audit_change(
+                                tx,
+                                "invoice",
+                                &item.invoice_id,
+                                "xml_exported",
+                                &export,
+                            )?;
+                            Ok(export)
+                        },
                     )?;
                     (export.export_id, path_text, export.xml_sha256)
                 }

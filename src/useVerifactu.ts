@@ -9,7 +9,8 @@
  * Sin firma XAdES (RD 1007/2023, art. 16.3): la AEAT autentica el certificado en la conexión.
  * Contraseña (ADR-002, modo «Solo durante esta sesión»): vive SOLO en el estado de React; nunca
  * en localStorage, SQLite ni logs, y se olvida al cerrar la app. En modo `env` va `null`.
- * En ese modo, sin contraseña la cola no se mueve sola y el chip lo avisa.
+ * En ese modo, sin contraseña la cola no se mueve sola y el chip lo avisa; con ella, solo tras una
+ * comprobación previa correcta o «Reintentar ahora» (nunca al teclear: saldría a medias).
  */
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
@@ -58,10 +59,13 @@ export function useVerifactu(m: Model) {
   // Las vueltas lanzadas por temporizador leen siempre lo último que escribió la persona.
   const latest = useRef({ certificateRef, certificatePassword, needsPassword, lastAttempt: remision?.last_attempt_at });
   latest.current = { certificateRef, certificatePassword, needsPassword, lastAttempt: remision?.last_attempt_at };
+  // Contraseña de la última comprobación previa correcta: la única que usan las vueltas automáticas.
+  const confirmedPassword = useRef("");
 
   /** S4: una vuelta de la cola. La automática va en silencio y no sale sin contraseña si hace falta. */
   async function runRemision(automatic: boolean) {
-    const { certificateRef: ref, certificatePassword: password, needsPassword: needs, lastAttempt } = latest.current;
+    const { certificateRef: ref, needsPassword: needs, lastAttempt } = latest.current;
+    const password = automatic ? confirmedPassword.current : latest.current.certificatePassword;
     if (automatic && needs && !password) return loadRemision();
     setRemisionRunning(true);
     try {
@@ -113,11 +117,6 @@ export function useVerifactu(m: Model) {
     const timer = setTimeout(() => void runRemision(true), Math.max(0, waitUntil - Date.now()) + 1000);
     return () => clearTimeout(timer);
   }, [waitUntil, remision?.pending]);
-
-  // Modo sesión: al escribir la contraseña, la cola ya puede moverse.
-  useEffect(() => {
-    if (certificatePassword && remision?.pending) void runRemision(true);
-  }, [certificatePassword.length > 0]);
 
   /** F3: `verifactu_submission_list`. Si el comando aún no existe, solo se ve el envío de esta sesión. */
   async function loadSubmissions() {
@@ -222,8 +221,17 @@ export function useVerifactu(m: Model) {
   });
   const preflightSubmit = action(
     null,
-    () => invoke<SubmitPreflight>("verifactu_submit_preflight", submitInput(need(submission, t("error.sinXml")))),
-    setSubmitPreflight,
+    async () => {
+      const input = submitInput(need(submission, t("error.sinXml")));
+      return { input, result: await invoke<SubmitPreflight>("verifactu_submit_preflight", input) };
+    },
+    ({ input, result }) => {
+      setSubmitPreflight(result);
+      if (result.status !== "ready") return;
+      // Modo sesión: la cola se mueve con la contraseña comprobada, nunca con la que se está tecleando.
+      confirmedPassword.current = input.input.certificate_password ?? "";
+      if (remision?.pending) void runRemision(true);
+    },
   );
 
   return {

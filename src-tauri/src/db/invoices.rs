@@ -97,18 +97,19 @@ pub fn issue_invoice(
         previous_audit_hash,
     );
     let audit_hash = audit_event.chain_hash();
-    let xml_archive = archive_dir.map(|dir| {
-        verifactu::archive_xml_path(
-            dir,
-            invoice.fiscal_year,
-            &company_tax_id,
-            &num_serie,
-            "Alta",
-        )
-    });
-    if let Some(path) = &xml_archive {
-        ensure_archive_path_free(&tx, path)?;
-    }
+    let xml_archive = match archive_dir {
+        Some(dir) => Some(free_archive_path(
+            &tx,
+            &verifactu::archive_xml_path(
+                dir,
+                invoice.fiscal_year,
+                &company_tax_id,
+                &num_serie,
+                "Alta",
+            ),
+        )?),
+        None => None,
+    };
 
     let result = insert_issued_invoice_tx(
         &tx,
@@ -265,7 +266,7 @@ fn insert_issued_invoice_tx(
             };
             let xml = verifactu::build_verifactu_xml_draft(&data, previous.as_ref())?;
             verifactu::write_archive_xml(path, &xml)?;
-            Some(path.to_string_lossy().into_owned())
+            Some(archived_path_to_store(tx, path))
         }
         None => None,
     };

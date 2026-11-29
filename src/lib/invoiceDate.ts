@@ -28,6 +28,22 @@ export function timeOf(value?: string | null): string {
   return match ? match[1] : "";
 }
 
+/**
+ * Ahora en hora local con desfase, RFC 3339 sin fracciones (`2026-11-29T00:30:00+01:00`), igual que
+ * `chrono::Local::now().to_rfc3339_opts(SecondsFormat::Secs, false)`. `toISOString()` va en UTC y,
+ * cerca de medianoche, la fecha de expedición caería en el día anterior.
+ */
+export function localRfc3339(now = new Date()): string {
+  const pad = (n: number) => String(Math.trunc(n)).padStart(2, "0");
+  const offset = -now.getTimezoneOffset();
+  const abs = Math.abs(offset);
+  return (
+    `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
+    `T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}` +
+    `${offset < 0 ? "-" : "+"}${pad(abs / 60)}:${pad(abs % 60)}`
+  );
+}
+
 /** Hoy en ISO civil de España (Europe/Madrid), igual que Rust; ni UTC ni zona del equipo. */
 export function todayIso(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(now);

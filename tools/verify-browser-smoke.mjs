@@ -144,14 +144,14 @@ const result = await withViteServer({ root, port, logPath: serverLogPath }, asyn
     await clickByRole(page, "Guardar borrador");
     await expectTextVisible(page, "Borrador guardado.");
     await clickByRole(page, "Emitir factura");
-    const confirm = page.getByRole("dialog", { name: /¿Emitir la factura A-1\?/ });
+    const confirm = page.getByRole("dialog", { name: /¿Emitir la factura A-001\?/ });
     await expect(confirm).toBeVisible();
     await expect(confirm.getByText("Se envía sola a la AEAT al emitir", { exact: false })).toBeVisible();
     await expect(confirm.getByRole("button", { name: "Emitir", exact: true })).toBeDisabled();
     await confirm.getByLabel("Lo entiendo").check();
     await confirm.getByRole("button", { name: "Emitir", exact: true }).click();
-    await expectTextVisible(page, "Factura A-1 emitida.");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("A-1");
+    await expectTextVisible(page, "Factura A-001 emitida.");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("A-001");
     await expectTextVisible(page, "Registro de alta guardado · XML sin exportar");
     await expect(page.getByRole("region", { name: "Observaciones" }).getByText("Pago por transferencia a 30 días.")).toBeVisible();
 
@@ -174,7 +174,7 @@ const result = await withViteServer({ root, port, logPath: serverLogPath }, asyn
     // S4: la cola envía sola al escribir la contraseña si el envío está encendido; si no, a mano.
     const retryNow = page.getByRole("button", { name: "Reintentar ahora", exact: true });
     if (await retryNow.isEnabled()) await retryNow.click();
-    await expectTextVisible(page, "Aceptada por la AEAT · A-1.");
+    await expectTextVisible(page, "Aceptada por la AEAT · A-001.");
     await expect(page.getByRole("table", { name: "Envíos a la AEAT" }).getByText("MOCK-CSV")).toBeVisible();
     passwordPersisted = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes("mock-pass-123"));
     if (passwordPersisted) throw new Error("La contraseña del certificado no puede guardarse en el almacenamiento del navegador.");
@@ -227,7 +227,7 @@ const result = await withViteServer({ root, port, logPath: serverLogPath }, asyn
     const recurringConfirm = page.getByRole("dialog", { name: /¿Emitir la factura/ });
     await recurringConfirm.getByLabel("Lo entiendo").check();
     await recurringConfirm.getByRole("button", { name: "Emitir", exact: true }).click();
-    await expectTextVisible(page, "Factura A-2 emitida.");
+    await expectTextVisible(page, "Factura A-002 emitida.");
     await expectTextVisible(page, "Recurrente · Cuota mantenimiento web · ");
 
     // Cobro: registrar el total y ver «Cobrada».

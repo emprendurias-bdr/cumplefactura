@@ -436,7 +436,7 @@ pub fn verifactu_xml_anulacion_draft_export(
                 &cancellation_hash,
                 Some(&previous.fiscal_hash),
                 &generated_at,
-                &archive.to_string_lossy(),
+                &db::archived_path_to_store(tx, &archive),
                 &audit_event,
                 &reason,
             )?;
@@ -688,14 +688,17 @@ fn archive_anulacion_xml(
         .as_deref()
         .ok_or_else(|| "issued invoice missing num_serie".to_string())?;
     let app_data = crate::db::app_data_dir(app)?;
-    let archive = verifactu::archive_xml_path(
-        &app_data,
-        invoice.fiscal_year,
-        &invoice.company_tax_id,
-        num_serie,
-        "Anulacion",
-    );
-    db::ensure_archive_path_free(conn, &archive)?;
+    // Reintento tras rechazo: cada registro `Anulacion` tiene su propio fichero (`-2`, `-3`…).
+    let archive = db::free_archive_path(
+        conn,
+        &verifactu::archive_xml_path(
+            &app_data,
+            invoice.fiscal_year,
+            &invoice.company_tax_id,
+            num_serie,
+            "Anulacion",
+        ),
+    )?;
     let xml = fs::read_to_string(exported_path).map_err(|err| format!("XML read error: {err}"))?;
     verifactu::write_archive_xml(&archive, &xml)?;
     Ok(archive)

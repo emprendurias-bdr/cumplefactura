@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n/es";
-import { invoiceDate, todayIso } from "../lib/invoiceDate";
+import { invoiceDate, localRfc3339, todayIso } from "../lib/invoiceDate";
 import { formatCents } from "../lib/moneyFormat";
 import { invoiceNumber } from "../lib/numberProposal";
 import { recurringOrigin } from "../lib/periods";
@@ -162,7 +162,7 @@ export function FacturaEditor({ m, route }: Ctx) {
         caption={t("preview.caption")}
         title={t("preview.factura")}
         number={null}
-        date={invoiceDate(new Date().toISOString())}
+        date={invoiceDate(localRfc3339())}
         issuer={partyOf(m.company)}
         customer={partyOf(m.customer)}
         logo={m.company?.logo_path}

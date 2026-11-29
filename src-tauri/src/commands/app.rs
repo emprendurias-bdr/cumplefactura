@@ -33,8 +33,12 @@ pub fn app_defaults_get(app: AppHandle) -> Result<AppDefaults, String> {
     })
 }
 
-/// `Documentos/CumpleFactura`, o `<datos de la app>/exports` si no hay carpeta de documentos.
+/// `Documentos/CumpleFactura`, o `<datos de la app>/exports` si no hay carpeta de documentos o si
+/// la carpeta de datos está redirigida (prueba de escritorio: no debe escribir en Documentos).
 fn resolve_export_dir(app: &AppHandle, app_data_dir: &Path) -> PathBuf {
+    if std::env::var_os(crate::db::DATA_DIR_ENV).is_some_and(|dir| !dir.is_empty()) {
+        return app_data_dir.join("exports");
+    }
     app.path()
         .document_dir()
         .map(|dir| dir.join("CumpleFactura"))

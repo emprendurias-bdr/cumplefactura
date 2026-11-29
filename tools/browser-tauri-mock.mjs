@@ -54,21 +54,41 @@ export function installTauriMock(page, seed = null) {
       return rows.slice(p.offset || 0, (p.offset || 0) + (p.limit || 25));
     };
 
+    // Misma regla que Rust (`build_lines`) y `editorTotals` de src/lib/format.ts: base por línea al
+    // céntimo; IVA y recargo sobre la base de cada grupo (calificación, tipo y recargo); redondeo
+    // `round_div` (la mitad se aleja de cero). Se replica porque `addInitScript` no puede importar.
+    function roundDiv(n, d) {
+      const q = Math.trunc(n / d);
+      const r = n - q * d;
+      return 2 * Math.abs(r) >= d ? q + Math.sign(n) : q;
+    }
     function totals(lines) {
-      return lines.reduce(
-        (acc, line) => {
-          const base = Math.trunc((Number(line.quantity) * Number(line.unit_price_cents) * (10000 - Number(line.discount_rate_basis_points ?? 0))) / 10000);
-          const tax = Math.trunc((base * Number(line.tax_rate_basis_points)) / 10000);
-          const withholding = Math.trunc((base * Number(line.withholding_rate_basis_points ?? 0)) / 10000);
-          return {
-            taxable_base_cents: acc.taxable_base_cents + base,
-            tax_cents: acc.tax_cents + tax,
-            withholding_cents: acc.withholding_cents + withholding,
-            total_cents: acc.total_cents + base + tax - withholding,
-          };
-        },
-        { taxable_base_cents: 0, tax_cents: 0, withholding_cents: 0, total_cents: 0 },
-      );
+      const groups = new Map();
+      let base = 0;
+      let withholding = 0;
+      for (const line of lines) {
+        const lineBase = roundDiv(Number(line.quantity) * Number(line.unit_price_cents) * (10000 - Number(line.discount_rate_basis_points ?? 0)), 10000);
+        base += lineBase;
+        withholding += roundDiv(lineBase * Number(line.withholding_rate_basis_points ?? 0), 10000);
+        const tax = Number(line.tax_rate_basis_points ?? 0);
+        const surcharge = Number(line.surcharge_rate_basis_points ?? 0);
+        const key = `${line.vat_treatment ?? "S1"}|${tax}|${surcharge}`;
+        const group = groups.get(key) ?? { base: 0, tax, surcharge };
+        group.base += lineBase;
+        groups.set(key, group);
+      }
+      let tax = 0;
+      let surcharge = 0;
+      for (const group of groups.values()) {
+        tax += roundDiv(group.base * group.tax, 10000);
+        surcharge += roundDiv(group.base * group.surcharge, 10000);
+      }
+      return { taxable_base_cents: base, tax_cents: tax, surcharge_cents: surcharge, withholding_cents: withholding, total_cents: base + tax + surcharge - withholding };
+    }
+    /** `NumSerieFactura` como `format_invoice_number` de Rust (sin serie configurada: `-` y 1 cifra). */
+    function numSerie(companyId, fiscalYear, series, number) {
+      const config = state.seriesConfigs.find((c) => c.company_id === companyId && c.fiscal_year === fiscalYear && c.resolved_series === series && c.active);
+      return `${series}${config?.separator ?? "-"}${String(number).padStart(config?.padding ?? 1, "0")}`;
     }
     const withBase = (lines) =>
       lines.map((line, index) => ({ id: `line-${index}`, ...line, price_pending: Boolean(line.price_pending) && !(line.unit_price_cents > 0), taxable_base_cents: totals([line]).taxable_base_cents }));
@@ -133,6 +153,7 @@ export function installTauriMock(page, seed = null) {
         fiscal_year: draft.fiscal_year,
         series: draft.series,
         number: state.nextInvoiceNumber,
+        num_serie: numSerie(draft.company_id, draft.fiscal_year, draft.series, state.nextInvoiceNumber),
         kind: draft.kind,
         status: "Issued",
         rectifies_invoice_id: draft.rectifies_invoice_id,
@@ -275,7 +296,15 @@ export function installTauriMock(page, seed = null) {
         state.companies = state.companies.map((c) => (c.id === input.company_id ? { ...c, default_series: resolved } : c));
         return config;
       },
-      invoice_next_number_preview: (args) => ({ company_id: args.companyId, fiscal_year: args.fiscalYear, series: args.series, next_number: state.nextInvoiceNumber, source: "browser-smoke-sequence" }),
+      invoice_next_number_preview: (args) => ({
+        company_id: args.companyId,
+        fiscal_year: args.fiscalYear,
+        series: args.series,
+        next_number: state.nextInvoiceNumber,
+        preview: numSerie(args.companyId, args.fiscalYear, args.series, state.nextInvoiceNumber),
+        num_serie: numSerie(args.companyId, args.fiscalYear, args.series, state.nextInvoiceNumber),
+        source: "browser-smoke-sequence",
+      }),
       customer_upsert: (args) => {
         const customer = { ...args.input, id: args.input.id || id("customer"), updated_at: now() };
         state.customers = [customer, ...state.customers.filter((item) => item.id !== customer.id)];
@@ -403,7 +432,8 @@ export function installTauriMock(page, seed = null) {
       }),
       verifactu_xml_anulacion_draft_export: (args) => {
         if (!String(args.reason || "").trim()) throw "reason_required";
-        state.invoices = state.invoices.map((inv) => (inv.id === args.invoiceId ? { ...inv, status: "Void" } : inv));
+        // Como Rust: queda «Anulación pendiente» hasta que la AEAT acepte el registro de anulación.
+        state.invoices = state.invoices.map((inv) => (inv.id === args.invoiceId ? { ...inv, status: "VoidPending" } : inv));
         return { target_path: args.targetPath, status: "draft-created-xsd-valid", xsd_validated: true, export_id: id("export"), xml_sha256: hex(98), xml_bytes: 1024, notes: ["browser smoke mock"] };
       },
       invoice_anulacion_rejection: () => null,

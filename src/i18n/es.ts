@@ -940,6 +940,10 @@ const ERRORS: Record<string, string> = {
   payments_exceed_total: "Lo cobrado supera el total de la factura. Revisa las líneas o borra algún cobro.",
   // N1: hora de generación del registro fiscal
   clock_before_previous_record: "La hora del equipo es anterior a la del último registro fiscal ({d}). Revisa el reloj del sistema y vuelve a intentarlo.",
+  // S2: cadena de auditoría y archivo del XML
+  audit_chain_moved: "Otra ventana o proceso guardó un cambio a la vez. No se ha guardado nada: repite la operación.",
+  audit_requires_transaction: "No se ha guardado el cambio por un fallo interno del registro de auditoría. Repite la operación y, si sigue, avisa a soporte.",
+  archived_xml_exists: "Ya hay un XML archivado con ese nombre y no se sobrescribe. Avisa a soporte.",
   invoice_not_issued: "Emite la factura antes de registrar cobros.",
   payment_not_allowed: "Aquí no se pueden registrar cobros: solo en facturas emitidas y en proformas enviadas.",
   payment_exceeds_total: "El cobro supera lo que queda pendiente ({d}).",
@@ -998,6 +1002,8 @@ export function errorText(error: unknown): string {
   const raw = rawError(error);
   const { code, detail } = splitCode(raw);
   if (code === "validation_error") return `Revisa ${FIELDS[detail] ?? detail}.`;
+  // `sidecar_http_<código>: <detalle>`: el detalle es otro código de error y se traduce igual.
+  if (/^sidecar_http_\d+$/.test(code) && detail.trim()) return errorText(detail.trim());
   // El detalle son céntimos: se enseña como importe.
   if (code === "payment_exceeds_total" && /^-?\d+$/.test(detail)) return ERRORS[code].replace("{d}", formatCents(Number(detail)));
   if (/^company not found/.test(raw)) return "No encontramos la empresa. Elígela o créala en Ajustes.";

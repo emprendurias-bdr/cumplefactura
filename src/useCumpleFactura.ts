@@ -38,6 +38,7 @@ import {
   productToInvoiceLine,
   resolvedSeriesCode,
 } from "./lib/format";
+import { localRfc3339 } from "./lib/invoiceDate";
 import { invoiceNumber, numberProposal } from "./lib/numberProposal";
 import type {
   AppDefaults,
@@ -470,7 +471,7 @@ export function useCumpleFactura() {
       input: {
         draft: draftData,
         number: nextNumber,
-        issued_at: new Date().toISOString(),
+        issued_at: localRfc3339(),
         actor: "local-user",
         previous_audit_hash: null,
       },

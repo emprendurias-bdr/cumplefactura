@@ -60,6 +60,13 @@ test("backend error codes are translated, with their detail", () => {
   for (const code of ["not_draft", "empty_lines", "mixed_customers", "mixed_months", "already_invoiced", "not_delivered", "reason_required", "io_error:x", "not_found", "xml_already_accepted_by_aeat", "backup_not_sqlite", "backup_newer_than_app"])
     assert.doesNotMatch(errorText(code), /Detalle técnico/, code);
 });
+test("sidecar HTTP errors translate their inner code; S2 audit codes have Spanish text", () => {
+  assert.equal(errorText("sidecar_http_409: xml_sha256_mismatch"), "El XML ha cambiado desde que lo exportaste. Expórtalo de nuevo.");
+  assert.equal(errorText("sidecar_http_400: aeat_calls_disabled"), errorText("aeat_calls_disabled"));
+  assert.match(errorText("sidecar_http_500: boom_internal"), /Detalle técnico: boom_internal/);
+  for (const code of ["audit_chain_moved: otro proceso escribió en la auditoría; repite la operación", "audit_requires_transaction", "archived_xml_exists: C:\\x\\a.xml", "sin_registro_previo_not_proposed", "clock_before_previous_record:2026-11-29T10:00:00+01:00", "aeat_calls_disabled"])
+    assert.doesNotMatch(errorText(code), /Detalle técnico/, code);
+});
 test("an unknown technical message is never shown alone", () => {
   assert.match(errorText("pagination limit must be between 1 and 500"), /^.+$/);
   assert.match(errorText("weird_internal_code"), /No hemos podido completar la acción\. Detalle técnico: weird_internal_code/);

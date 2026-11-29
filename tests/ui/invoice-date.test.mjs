@@ -33,8 +33,12 @@ test("issued_at is local time with offset, not UTC: 00:30 in Madrid stays on the
   assert.equal(Date.parse(value), Math.floor(now.getTime() / 1000) * 1000);
   assert.notEqual(invoiceDate(value), "—");
 });
-test("today is the civil date in Madrid, also between 00:00 and 02:00 local time", () => {
-  assert.equal(todayIso(new Date("2026-11-19T23:31:00Z")), "2026-11-20"); // 00:31 en Madrid (UTC+1)
-  assert.equal(todayIso(new Date("2026-07-19T22:30:00Z")), "2026-07-20"); // 00:30 en Madrid (UTC+2)
-  assert.equal(todayIso(new Date("2026-11-19T22:59:00Z")), "2026-11-19");
+test("today is the local civil date: 31/12 at 23:30 stays 31/12 in Canarias and the Peninsula", () => {
+  const local = (offsetMinutes) => ({
+    getFullYear: () => 2026, getMonth: () => 11, getDate: () => 31,
+    getHours: () => 23, getMinutes: () => 30, getSeconds: () => 0,
+    getTimezoneOffset: () => -offsetMinutes,
+  });
+  assert.equal(todayIso(local(0)), "2026-12-31"); // Canarias en invierno (+00:00)
+  assert.equal(todayIso(local(60)), "2026-12-31"); // +01:00
 });

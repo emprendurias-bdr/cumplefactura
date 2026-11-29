@@ -914,12 +914,13 @@ pub fn anulacion_incidencia_export_with_hash(
 }
 
 /// T9a: `true` si el registro pendiente va con `Incidencia=S` (Orden HAC/1177/2024,
-/// art. 16.4, párr. 1.º). Solo con prueba de un fallo técnico en `endpoint` (decisión de
-/// Ricardo del 29/11/2026; `docs/designs/PROPUESTA_T9_T10_2026-11-29.md`, T9a):
-/// 1. fallo propio: el registro ya tuvo un intento sin confirmar (`transport_error`) o que
-///    falló antes de llegar a la AEAT (`INCIDENCIA_ACTION`);
+/// art. 16.4, párr. 1.º). Solo con prueba de un fallo técnico (decisión de Ricardo del
+/// 29/11/2026; `docs/designs/PROPUESTA_T9_T10_2026-11-29.md`, T9a):
+/// 1. fallo propio: el registro ya tuvo un intento sin confirmar (`transport_error`) en
+///    `endpoint` o que falló antes de llegar a la AEAT (`INCIDENCIA_ACTION`, local: sin puerto);
 /// 2. cola bloqueada: se generó después de un fallo así de su empresa y antes de que la
-///    AEAT volviera a dar una respuesta definitiva a esa empresa.
+///    AEAT volviera a dar una respuesta definitiva a esa empresa, en cualquier puerto: la
+///    cola es una por empresa (`pending_remision`), así que esa respuesta prueba que fluía.
 ///
 /// No cuentan la espera `TiempoEsperaEnvio` (art. 16.2), los rechazos ni el envío apagado:
 /// no dejan ninguna de esas dos pruebas. Las horas se comparan como instantes (`julianday`):
@@ -947,7 +948,7 @@ pub fn remision_incidencia(
               AND x.invoice_id = ?2 AND x.is_anulacion = (?9 = 'Anulacion'))))
            OR (x.at < julianday(?4) AND NOT EXISTS (
               SELECT 1 FROM verifactu_submissions r JOIN invoices ri ON ri.id = r.invoice_id
-              WHERE ri.company_id = ?3 AND r.endpoint_name = ?5
+              WHERE ri.company_id = ?3
                 AND r.status IN ('accepted', 'accepted_with_errors', 'rejected')
                 AND julianday(r.submitted_at) > x.at
                 AND julianday(r.submitted_at) < julianday(?4))))",

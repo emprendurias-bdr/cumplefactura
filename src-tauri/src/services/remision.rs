@@ -165,25 +165,40 @@ impl Queue<'_> {
         }
         let mut stopped: Vec<String> = Vec::new();
         let mut last_error = None;
-        for item in pending {
+        for (index, item) in pending.iter().enumerate() {
             if stopped.contains(&item.company_id) {
                 continue;
             }
             let outcome = self
-                .package(&item, credentials)
+                .package(item, credentials)
                 .and_then(|input| send(self.state, self.client, input));
             if let Err(err) = &outcome {
                 if err.starts_with(WAIT_PREFIX) {
                     // La AEAT pidió esperar: no es un intento; sale en la siguiente vuelta.
-                    stopped.push(item.company_id);
+                    stopped.push(item.company_id.clone());
                     continue;
                 }
             }
-            self.audit(&item, automatic, &outcome)?;
+            // T9a: un fallo del sidecar o del certificado para la vuelta entera, así que las
+            // empresas que quedan sin intentar también tienen la cola parada por él: su primer
+            // registro pendiente se lleva la prueba (`pending` va ordenado por empresa).
+            let mut blocked: Vec<&PendingRemision> = Vec::new();
+            if matches!(&outcome, Err(err) if verifactu_submit::failed_before_aeat(err)) {
+                for other in &pending[index + 1..] {
+                    if other.company_id != item.company_id
+                        && blocked
+                            .last()
+                            .is_none_or(|b| b.company_id != other.company_id)
+                    {
+                        blocked.push(other);
+                    }
+                }
+            }
+            self.audit(item, automatic, &outcome, &blocked)?;
             match outcome {
                 Ok((_, aeat)) if aeat.status == "transport_error" => {
                     last_error = aeat.descripcion_error.or(Some("transport_error".into()));
-                    stopped.push(item.company_id);
+                    stopped.push(item.company_id.clone());
                 }
                 Ok(_) => {}
                 Err(err) if verifactu_submit::failed_before_aeat(&err) => {
@@ -191,7 +206,7 @@ impl Queue<'_> {
                 }
                 Err(err) => {
                     last_error = Some(err);
-                    stopped.push(item.company_id);
+                    stopped.push(item.company_id.clone());
                 }
             }
         }
@@ -337,12 +352,14 @@ impl Queue<'_> {
         Ok((export.export_id, path_text, export.xml_sha256))
     }
 
-    /// Evento `remision_attempted` de cada intento, con su resultado.
+    /// Evento `remision_attempted` de cada intento, con su resultado. `blocked`: primer
+    /// registro de las empresas que la vuelta deja sin intentar por el mismo fallo.
     fn audit(
         &self,
         item: &PendingRemision,
         automatic: bool,
         outcome: &Result<(String, InvokeSubmitResponse), String>,
+        blocked: &[&PendingRemision],
     ) -> Result<(), String> {
         let (submission_id, result, error) = match outcome {
             Ok((id, aeat)) => (Some(id.as_str()), aeat.status.as_str(), None),
@@ -366,18 +383,38 @@ impl Queue<'_> {
             }),
         )?;
         // T9a: prueba del fallo antes de llegar a la AEAT (art. 16.4, párr. 3.º). Las esperas
-        // no llegan aquí y el envío apagado (S3) es configuración, no incidencia.
-        if let Some(err) = error.filter(|err| !err.contains("aeat_calls_disabled")) {
-            db::audit_change(
-                &tx,
-                "fiscal_record",
-                &item.fiscal_record_id,
-                db::INCIDENCIA_ACTION,
-                &serde_json::json!({ "invoice_id": item.invoice_id, "error": err }),
-            )?;
+        // no llegan aquí y los rechazos de configuración del sidecar no son incidencia.
+        if let Some(err) = error.filter(|err| !configuration_error(err)) {
+            for record in std::iter::once(item).chain(blocked.iter().copied()) {
+                db::audit_change(
+                    &tx,
+                    "fiscal_record",
+                    &record.fiscal_record_id,
+                    db::INCIDENCIA_ACTION,
+                    &serde_json::json!({
+                        "invoice_id": record.invoice_id,
+                        "error": err,
+                        "attempted": item.fiscal_record_id,
+                    }),
+                )?;
+            }
         }
         tx.commit().map_err(|err| err.to_string())
     }
+}
+
+/// Rechazos del sidecar por configuración, no por un fallo técnico (T9a): envío real
+/// apagado (S3: sin `--allow-aeat`, o sin `--allow-production` en producción) o puerto no
+/// permitido. Ver `sidecar/src/handlers.rs`, `invoke_submit`.
+fn configuration_error(err: &str) -> bool {
+    const CODES: [&str; 3] = [
+        "aeat_calls_disabled",
+        "production_endpoint_disabled",
+        "endpoint_name_not_allowed",
+    ];
+    err.strip_prefix("sidecar_http_")
+        .and_then(|rest| rest.split_once(": "))
+        .is_some_and(|(_, code)| CODES.contains(&code))
 }
 
 /// Estado de la cola sin enviar nada.
@@ -482,9 +519,15 @@ mod tests {
                     .unwrap()
                     .push(body["xml"].as_str().unwrap().to_string());
                 let answer = reply(&body);
+                // Como el sidecar real: sus rechazos llevan `error` y van con 409.
+                let code = if answer.get("error").is_some() {
+                    409
+                } else {
+                    200
+                };
                 (&stream)
                     .write_all(&response_bytes(
-                        200,
+                        code,
                         "application/json",
                         answer.to_string().as_bytes(),
                     ))
@@ -512,6 +555,13 @@ mod tests {
                 "external_call_performed": true
             })
         })
+    }
+
+    /// Rechazo del sidecar antes de llamar a la AEAT (`handlers::invoke_submit`).
+    fn sidecar_rejects(code: &'static str) -> Reply {
+        Box::new(
+            move |_: &Value| serde_json::json!({ "error": code, "external_call_performed": false }),
+        )
     }
 
     struct Fixture {
@@ -574,15 +624,7 @@ mod tests {
                 issue(&mut conn, &company.id, &customer.id, at)
             })
             .collect();
-        db::update_app_settings(
-            &conn,
-            AppSettingsInput {
-                certificate_password_mode: "env".to_string(),
-                aeat_sending_enabled: sending_enabled,
-                ..crate::db::tests::settings_input()
-            },
-        )
-        .unwrap();
+        set_settings(&conn, sending_enabled, "test");
         let dir = std::env::temp_dir().join(format!("cf-remision-{}", uuid::Uuid::new_v4()));
         Fixture {
             state: AppState {
@@ -596,13 +638,27 @@ mod tests {
         }
     }
 
-    /// Emite una factura ahora, con la cola en el estado que haya dejado el test.
-    fn issue_now(fx: &Fixture) -> String {
+    fn set_settings(conn: &Connection, sending_enabled: bool, environment: &str) {
+        db::update_app_settings(
+            conn,
+            AppSettingsInput {
+                certificate_password_mode: "env".to_string(),
+                aeat_sending_enabled: sending_enabled,
+                verifactu_environment: environment.to_string(),
+                production_confirmed: true,
+                ..crate::db::tests::settings_input()
+            },
+        )
+        .unwrap();
+    }
+
+    /// Emite una factura ahora de la empresa, con la cola en el estado que haya dejado el test.
+    fn issue_now(fx: &Fixture, company_id: &str) -> String {
         // Milisegundos de margen: `julianday` compara con esa precisión.
         std::thread::sleep(std::time::Duration::from_millis(5));
         let mut conn = fx.state.lock().unwrap();
         let at = chrono::Local::now().to_rfc3339();
-        let id = issue(&mut conn, &fx.company_id, &fx.customer_id, at);
+        let id = issue(&mut conn, company_id, &fx.customer_id, at);
         std::thread::sleep(std::time::Duration::from_millis(5));
         id
     }
@@ -650,6 +706,32 @@ mod tests {
         }
         .run(&credentials(), automatic)
         .unwrap()
+    }
+
+    /// Vuelta con el sidecar caído (no se pudo hablar con él).
+    fn run_down(fx: &Fixture) -> RemisionStatus {
+        let down = || Err::<SidecarClient, String>("sidecar_connection_error: refused".into());
+        Queue {
+            state: &fx.state,
+            client: &down,
+            xml_dir: &fx.dir,
+            write_alta_xml: &write_alta,
+            validate_xml: &validate,
+        }
+        .run(&credentials(), true)
+        .unwrap()
+    }
+
+    fn incidencia_events(fx: &Fixture) -> i64 {
+        fx.state
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE action = ?1",
+                [db::INCIDENCIA_ACTION],
+                |row| row.get(0),
+            )
+            .unwrap()
     }
 
     fn sent_invoices(sidecar: &FakeSidecar, fx: &Fixture) -> Vec<usize> {
@@ -733,10 +815,10 @@ mod tests {
             aeat("accepted", None),
         ]);
         run(&fx, &sidecar, true);
-        let blocked = issue_now(&fx);
+        let blocked = issue_now(&fx, &fx.company_id);
         run(&fx, &sidecar, true);
         // Tras una respuesta definitiva la cola ya no está parada: el siguiente va sin marca.
-        let after = issue_now(&fx);
+        let after = issue_now(&fx, &fx.company_id);
         run(&fx, &sidecar, true);
         let received = sidecar.received.lock().unwrap().clone();
         assert_eq!(received.len(), 4);
@@ -749,7 +831,7 @@ mod tests {
         let fx = fixture(1, true);
         let sidecar = fake_sidecar(vec![aeat("rejected", None), aeat("accepted", None)]);
         run(&fx, &sidecar, true);
-        issue_now(&fx);
+        issue_now(&fx, &fx.company_id);
         run(&fx, &sidecar, true);
         let received = sidecar.received.lock().unwrap().clone();
         assert_eq!(received.len(), 2);
@@ -830,16 +912,7 @@ mod tests {
     #[test]
     fn sidecar_down_stops_the_round_and_audits_the_attempt() {
         let fx = fixture(2, true);
-        let down = || Err::<SidecarClient, String>("sidecar_connection_error: refused".into());
-        let status = Queue {
-            state: &fx.state,
-            client: &down,
-            xml_dir: &fx.dir,
-            write_alta_xml: &write_alta,
-            validate_xml: &validate,
-        }
-        .run(&credentials(), true)
-        .unwrap();
+        let status = run_down(&fx);
         assert_eq!(status.pending, 2);
         assert!(status
             .last_error
@@ -852,6 +925,66 @@ mod tests {
         run(&fx, &sidecar, true);
         let received = sidecar.received.lock().unwrap().clone();
         assert!(incidencia(&received[0]) && !incidencia(&received[1]));
+    }
+
+    #[test]
+    fn sidecar_down_marks_every_company_it_stops() {
+        let fx = fixture(1, true);
+        let other = {
+            let mut conn = fx.state.lock().unwrap();
+            let mut company = company();
+            company.tax_id = "B00000001".to_string();
+            db::insert_company(&conn, &company).unwrap();
+            let at = "2026-05-28T12:05:00+02:00".to_string();
+            issue(&mut conn, &company.id, &fx.customer_id, at);
+            company.id
+        };
+        run_down(&fx);
+        assert_eq!(attempts(&fx), 1, "solo se intentó la primera empresa");
+        // La otra empresa emite durante la caída: su cola también está parada.
+        let during = issue_now(&fx, &other);
+        let sidecar = fake_sidecar(vec![
+            aeat("accepted", None),
+            aeat("accepted", None),
+            aeat("accepted", None),
+        ]);
+        run(&fx, &sidecar, true);
+        let received = sidecar.received.lock().unwrap().clone();
+        assert_eq!(received.len(), 3);
+        assert!(received.iter().any(|xml| xml.contains(&during)));
+        assert!(received.iter().all(|xml| incidencia(xml)));
+    }
+
+    #[test]
+    fn local_failure_is_cleared_by_a_response_in_another_endpoint() {
+        let fx = fixture(1, true);
+        run_down(&fx);
+        let sidecar = fake_sidecar(vec![aeat("accepted", None), aeat("accepted", None)]);
+        run(&fx, &sidecar, true);
+        // Tras responder Pruebas, se pasa a producción: el fallo antiguo ya no para la cola.
+        set_settings(&fx.state.lock().unwrap(), true, "production");
+        let new = issue_now(&fx, &fx.company_id);
+        run(&fx, &sidecar, true);
+        let received = sidecar.received.lock().unwrap().clone();
+        assert!(incidencia(&received[0]));
+        assert!(received[1].contains(&new) && !incidencia(&received[1]));
+    }
+
+    #[test]
+    fn sending_disabled_rejections_are_not_an_incidencia() {
+        for code in ["aeat_calls_disabled", "production_endpoint_disabled"] {
+            let fx = fixture(1, false);
+            let sidecar = fake_sidecar(vec![sidecar_rejects(code), aeat("accepted", None)]);
+            // «Reintentar ahora» con el envío apagado: el sidecar lo rechaza por configuración.
+            let status = run(&fx, &sidecar, false);
+            assert_eq!(status.last_error, Some(format!("sidecar_http_409: {code}")));
+            assert_eq!(incidencia_events(&fx), 0, "{code}");
+            set_settings(&fx.state.lock().unwrap(), true, "test");
+            run(&fx, &sidecar, true);
+            let received = sidecar.received.lock().unwrap().clone();
+            assert_eq!(received.len(), 2);
+            assert!(!incidencia(&received[1]), "{code}");
+        }
     }
 
     #[test]

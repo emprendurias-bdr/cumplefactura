@@ -47,6 +47,21 @@ pub struct Customer {
 /// Claves L7 del «Diseño de registro VERI*FACTU» (Orden HAC/1177/2024) para `IDOtro/IDType`.
 pub const ID_OTRO_TYPES: [&str; 6] = ["02", "03", "04", "05", "06", "07"];
 
+/// Códigos de `CountryType2` (ISO 3166-1 alfa-2) leídos del propio XSD de VERI*FACTU, para no
+/// mantener una copia que se desincronice.
+fn xsd_country_codes() -> impl Iterator<Item = &'static str> {
+    const XSD: &str = include_str!("../../resources/xsd/verifactu/SuministroInformacion.xsd");
+    let start = XSD
+        .find(r#"<simpleType name="CountryType2">"#)
+        .expect("CountryType2 en el XSD");
+    let block = &XSD[start..];
+    let block = &block[..block.find("</simpleType>").expect("fin de CountryType2")];
+    block
+        .split(r#"<enumeration value=""#)
+        .skip(1)
+        .filter_map(|item| item.split('"').next())
+}
+
 impl CustomerInput {
     pub fn validate(&self) -> Result<(), String> {
         if let Some(id) = &self.id {
@@ -61,6 +76,9 @@ impl CustomerInput {
         require("country_code", &self.country_code)?;
         let country = self.country_code.as_str();
         if country.len() != 2 || !country.bytes().all(|byte| byte.is_ascii_uppercase()) {
+            return Err(format!("invalid_country_code:{country}"));
+        }
+        if !xsd_country_codes().any(|code| code == country) {
             return Err(format!("invalid_country_code:{country}"));
         }
         match self.id_type.as_deref().filter(|value| !value.is_empty()) {
@@ -148,5 +166,18 @@ mod tests {
             input(&"9".repeat(21), "US", Some("04")).validate(),
             Err("foreign_id_too_long".to_string())
         );
+    }
+
+    #[test]
+    fn id_otro_country_must_be_in_xsd_country_type2() {
+        assert_eq!(xsd_country_codes().count(), 246);
+        assert!(input("FR12345678901", "FR", Some("02")).validate().is_ok());
+        // XK (Kosovo) no está en `CountryType2`; ZZ no es un país.
+        for country in ["XK", "ZZ"] {
+            assert_eq!(
+                input("X1", country, Some("04")).validate(),
+                Err(format!("invalid_country_code:{country}"))
+            );
+        }
     }
 }

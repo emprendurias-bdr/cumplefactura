@@ -110,3 +110,7 @@ No son incidencia la espera `TiempoEsperaEnvio` (art. 16.2), un rechazo de la AE
 4. D5: ¿mantener la omisión de `FechaOperacion` o informar la fecha del último albarán?
 5. ¿Descargar los PDF LFS de `C:\03 LEGISLACION` (o crear `C:\03 LEGISLACION\AEAT\`) para que el gate y las citas tengan copia local?
 </content>
+
+## Huso horario
+
+Reloj único: la hora local del equipo (`chrono::Local` en Rust y la hora local en la interfaz) para la fecha y hora de generación (`FechaHoraHusoGenRegistro`), la fecha de expedición, el borrador y las recurrentes, sin zonas fijas. Lo decidió Ricardo el 29/11/2026 (Orden HAC/1177/2024 art. 7.e y Diseño de registro). El equipo debe tener bien configurada su zona horaria y su hora, porque el obligado responde de que sea exacta, con un error máximo de un minuto (art. 7.f).

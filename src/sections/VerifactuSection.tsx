@@ -7,7 +7,7 @@
  */
 import { envLabel, t } from "../i18n/es";
 import { invoiceDate, isoDate, timeOf } from "../lib/invoiceDate";
-import { short } from "../lib/format";
+import { aeatErrors, short } from "../lib/format";
 import { invoiceNumber } from "../lib/numberProposal";
 import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
@@ -25,8 +25,7 @@ import { VerifactuTecnico } from "./VerifactuTecnico";
 
 /** S1: SOAP Fault y todos los códigos de error de un envío, en una línea. */
 function submissionErrors(row: VerifactuSubmissionSummary): string {
-  const codes = (row.errores ?? []).map((e) => [e.codigo, e.descripcion].filter(Boolean).join(" "));
-  if (codes.length === 0 && row.codigo_error) codes.push([row.codigo_error, row.descripcion_error].filter(Boolean).join(" "));
+  const codes = aeatErrors(row).map((e) => [e.codigo, e.descripcion].filter(Boolean).join(" "));
   return [row.soap_fault, ...codes].filter(Boolean).join(" · ") || "—";
 }
 

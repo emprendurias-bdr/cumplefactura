@@ -26,7 +26,7 @@ export function VerifactuEnvio({ m, vf }: Ctx) {
     ? t("envio.motivoAlDia")
     : vf.remisionRunning
       ? t("envio.motivoEnCurso")
-      : vf.needsPassword && !vf.certificatePassword
+      : vf.passwordMissing
         ? t("envio.motivoPassword")
         : null;
   const waiting = vf.waitUntil > Date.now() ? t("envio.motivoEspera", { h: clockTime(vf.waitUntil) }) : null;

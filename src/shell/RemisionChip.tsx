@@ -26,7 +26,7 @@ function reasons(vf: Verifactu): string[] {
   if (!status?.pending) return [];
   const list: string[] = [];
   if (!status.sending_enabled) list.push(t("remision.avisoApagado"));
-  else if (vf.needsPassword && !vf.certificatePassword) list.push(t("remision.avisoPassword"));
+  else if (vf.passwordMissing) list.push(t("remision.avisoPassword"));
   if (remisionOverdue(status)) list.push(t("remision.avisoHora"));
   return list;
 }

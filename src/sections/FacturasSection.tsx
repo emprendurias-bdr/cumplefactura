@@ -12,6 +12,7 @@ import { invoiceDate } from "../lib/invoiceDate";
 import { formatCents } from "../lib/moneyFormat";
 import { invoiceNumber } from "../lib/numberProposal";
 import { quarterRange, recurringOrigin } from "../lib/periods";
+import { ISSUED_STATUSES } from "../lib/progress";
 import { href } from "../lib/routes";
 import { go } from "../shell/useRoute";
 import { SEARCH_ID } from "../shell/Shell";
@@ -29,7 +30,7 @@ import { Stepper } from "../ui/Stepper";
 import { AnularDialog } from "./AnularDialog";
 import { customerName, invoiceProgress, type Ctx } from "./ctx";
 
-const STATUSES = ["Draft", "Issued", "Rectified", "VoidPending", "VoidRejected", "Void"] as const;
+const STATUSES = ["Draft", ...ISSUED_STATUSES];
 const KINDS = ["Complete", "Simplified", "Rectifying"] as const;
 const SENDING = ["sinEnviar", "sinConfirmar", "aceptada", "conErrores", "rechazada"] as const;
 

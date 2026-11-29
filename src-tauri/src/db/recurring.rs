@@ -429,10 +429,7 @@ pub fn generate_due_recurring(
     conn: &mut Connection,
     today: NaiveDate,
 ) -> Result<RecurringGenerateResult, String> {
-    let flags: Vec<TerritoryFlag> =
-        serde_json::to_value(get_app_settings(conn)?.default_territory_flags)
-            .and_then(serde_json::from_value)
-            .map_err(|err| format!("settings json error: {err}"))?;
+    let flags = get_app_settings(conn)?.default_territory_flags;
     let mut result = RecurringGenerateResult::default();
     for item in list_recurring(conn, None)?.into_iter().filter(|t| t.active) {
         let end = item
@@ -533,8 +530,7 @@ pub fn preview_recurring(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::company::{Company, CompanyInput};
-    use crate::domain::customer::{Customer, CustomerInput, CustomerKind};
+    use crate::db::tests::{company, customer};
 
     fn day(value: &str) -> NaiveDate {
         parse_iso_date(value, "test").expect("date")
@@ -542,28 +538,8 @@ mod tests {
 
     fn setup() -> (Connection, RecurringInvoiceInput) {
         let conn = test_conn();
-        let company = Company::from_input(CompanyInput {
-            legal_name: "Demo SL".to_string(),
-            tax_id: "B00000000".to_string(),
-            address: "Calle Demo 1".to_string(),
-            postal_code: "28001".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            default_series: Some("A".to_string()),
-        });
-        let customer = Customer::from_input(CustomerInput {
-            id: None,
-            display_name: "Cliente Demo".to_string(),
-            tax_id: "00000000T".to_string(),
-            kind: CustomerKind::Business,
-            address: "Calle Cliente 1".to_string(),
-            postal_code: "28002".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            id_type: None,
-        });
+        let company = company();
+        let customer = customer();
         insert_company(&conn, &company).expect("company");
         upsert_customer(&conn, &customer).expect("customer");
         let input = RecurringInvoiceInput {

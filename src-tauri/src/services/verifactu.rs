@@ -837,27 +837,13 @@ fn escape_xml(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::db::{InvoicePdfData, InvoicePdfLine, RectifiedInvoiceLink};
+    use crate::services::pdf::tests::sample_invoice;
 
     fn invoice() -> InvoicePdfData {
         InvoicePdfData {
-            id: "i1".to_string(),
-            company_id: "c1".to_string(),
             company_legal_name: "Demo & Test SL".to_string(),
-            company_tax_id: "B00000000".to_string(),
             customer_display_name: "Cliente <Uno>".to_string(),
-            customer_tax_id: "00000000T".to_string(),
-            customer_country_code: "ES".to_string(),
-            fiscal_year: 2026,
-            series: "A".to_string(),
             number: Some(7),
-            kind: "Complete".to_string(),
-            status: "Issued".to_string(),
-            rectifies_invoice_id: None,
-            rectification_reason_code: None,
-            rectification_method: None,
-            taxable_base_cents: 10_000,
-            tax_cents: 2_100,
-            total_cents: 12_100,
             fiscal_hash: Some("a".repeat(64)),
             issued_at: Some("2026-05-28T12:00:00Z".to_string()),
             num_serie: Some("A-7".to_string()),
@@ -872,8 +858,7 @@ mod tests {
                 tax_cents: 2_100,
                 ..Default::default()
             }],
-            rectified_invoice: None,
-            ..Default::default()
+            ..sample_invoice()
         }
     }
 

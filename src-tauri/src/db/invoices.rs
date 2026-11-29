@@ -137,26 +137,8 @@ pub fn issue_invoice(
 }
 
 /// Solo tests: guarda una emitida ya calculada como las históricas (`{serie}-{n}` y registro
-/// generado a la hora de expedición). La app emite con `issue_invoice`.
-#[cfg(test)]
-pub fn insert_issued_invoice(
-    conn: &mut Connection,
-    invoice: &Invoice,
-    fiscal_hash: &str,
-    previous_fiscal_hash: Option<&str>,
-    audit_event: &AuditEvent,
-) -> Result<(), String> {
-    insert_issued_invoice_from_draft(
-        conn,
-        invoice,
-        fiscal_hash,
-        previous_fiscal_hash,
-        audit_event,
-        None,
-    )
-}
-
-/// Solo tests: como `insert_issued_invoice`, consumiendo además el borrador `draft_id`.
+/// generado a la hora de expedición) y, con `draft_id`, consume ese borrador. La app emite con
+/// `issue_invoice`.
 #[cfg(test)]
 pub fn insert_issued_invoice_from_draft(
     conn: &mut Connection,

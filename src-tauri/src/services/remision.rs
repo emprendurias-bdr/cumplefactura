@@ -452,23 +452,24 @@ mod tests {
                 hash.clone(),
                 db::latest_audit_hash(&conn).unwrap(),
             );
-            db::insert_issued_invoice(&mut conn, &issued, &hash, previous.as_deref(), &event)
-                .unwrap();
+            db::insert_issued_invoice_from_draft(
+                &mut conn,
+                &issued,
+                &hash,
+                previous.as_deref(),
+                &event,
+                None,
+            )
+            .unwrap();
             previous = Some(hash);
             invoices.push(issued.id);
         }
         db::update_app_settings(
             &conn,
             AppSettingsInput {
-                export_dir: None,
-                default_territory_flags: crate::domain::settings::default_flags(),
-                onboarding_completed: true,
-                verifactu_endpoint_name: crate::domain::settings::default_endpoint_name(),
                 certificate_password_mode: "env".to_string(),
-                qr_environment: "test".to_string(),
                 aeat_sending_enabled: sending_enabled,
-                verifactu_environment: "test".to_string(),
-                production_confirmed: false,
+                ..crate::db::tests::settings_input()
             },
         )
         .unwrap();

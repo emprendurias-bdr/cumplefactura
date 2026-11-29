@@ -24,8 +24,8 @@ use super::*;
 use crate::domain::invoice::{
     build_lines, calculate_totals, InvoiceDraftInput, InvoiceKind, InvoiceLineInput, InvoiceTotals,
 };
-use crate::domain::tax::TerritoryFlag;
-use chrono::{Datelike, Local, NaiveDate, Utc};
+use crate::services::pdf::spanish_date;
+use chrono::{Datelike, Local, Utc};
 use serde_json::json;
 
 /// Mismos campos que `InvoiceLineInput` (la conversión los copia tal cual) + `position`.
@@ -163,7 +163,7 @@ pub fn get_commercial_document(conn: &Connection, id: &str) -> Result<Commercial
     let header = conn
         .query_row(
             &format!("{SELECT_DOC} WHERE id = ?2"),
-            params![today(), id],
+            params![today_iso(), id],
             summary_from_row,
         )
         .optional()
@@ -215,7 +215,7 @@ pub fn list_commercial_documents(
     );
     let status = clean_optional(filters.status);
     let customer_id = clean_optional(filters.customer_id);
-    let today = today();
+    let today = today_iso();
     let total = conn
         .query_row(
             &format!("SELECT COUNT(*) FROM ({filtered})"),
@@ -374,7 +374,7 @@ pub fn derive_commercial_document(
         customer_id: source.header.customer_id.clone(),
         kind: target_kind.to_string(),
         series_code: None,
-        issue_date: today(),
+        issue_date: today_iso(),
         valid_until: None,
         delivery_date: None,
         show_prices: true,
@@ -481,7 +481,7 @@ pub fn commercial_documents_to_invoice_draft(
         series: default_invoice_series(&tx, &first.company_id, fiscal_year)?,
         number: None,
         kind: InvoiceKind::Complete,
-        territory_flags: default_territory_flags(&tx)?,
+        territory_flags: get_app_settings(&tx)?.default_territory_flags,
         lines,
         rectifies_invoice_id: None,
         rectification_reason_code: None,
@@ -737,7 +737,7 @@ fn save_draft_tx(
             return Err(format!("validation_error:{field}"));
         }
     }
-    let issue_date = parse_date("issue_date", &input.issue_date)?;
+    let issue_date = parse_iso_date(&input.issue_date, "issue_date")?;
     let valid_until = clean_optional(input.valid_until);
     let delivery_date = clean_optional(input.delivery_date);
     let is_note = input.kind == "delivery_note";
@@ -748,10 +748,10 @@ fn save_draft_tx(
         return Err("validation_error:delivery_date".to_string());
     }
     if let Some(value) = &valid_until {
-        parse_date("valid_until", value)?;
+        parse_iso_date(value, "valid_until")?;
     }
     if let Some(value) = &delivery_date {
-        parse_date("delivery_date", value)?;
+        parse_iso_date(value, "delivery_date")?;
     }
     let series_code = match clean_optional(input.series_code) {
         Some(code) => code,
@@ -1000,15 +1000,6 @@ fn default_invoice_series(
     .map_err(db_error)
 }
 
-fn default_territory_flags(conn: &Connection) -> Result<Vec<TerritoryFlag>, String> {
-    get_app_settings(conn)?
-        .default_territory_flags
-        .into_iter()
-        .map(|flag| serde_json::from_value(serde_json::Value::String(flag)))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| format!("settings json error: {err}"))
-}
-
 fn validate_kind(kind: &str) -> Result<(), String> {
     if matches!(kind, "quote" | "proforma" | "delivery_note") {
         Ok(())
@@ -1030,21 +1021,6 @@ fn operation_date(doc: &CommercialDocumentSummary) -> &str {
     doc.delivery_date.as_deref().unwrap_or(&doc.issue_date)
 }
 
-fn parse_date(field: &str, value: &str) -> Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
-        .map_err(|_| format!("validation_error:{field}"))
-}
-
-fn spanish_date(iso: &str) -> String {
-    NaiveDate::parse_from_str(iso, "%Y-%m-%d")
-        .map(|date| date.format("%d/%m/%Y").to_string())
-        .unwrap_or_else(|_| iso.to_string())
-}
-
-fn today() -> String {
-    Local::now().date_naive().format("%Y-%m-%d").to_string()
-}
-
 fn default_true() -> bool {
     true
 }
@@ -1052,8 +1028,8 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::company::{Company, CompanyInput};
-    use crate::domain::customer::{Customer, CustomerInput, CustomerKind};
+    use crate::db::tests::{company, customer};
+    use crate::domain::customer::Customer;
     use crate::domain::invoice::InvoiceIssueInput;
 
     struct Fixture {
@@ -1063,36 +1039,17 @@ mod tests {
         other_customer_id: String,
     }
 
-    fn customer(name: &str, tax_id: &str) -> Customer {
-        Customer::from_input(CustomerInput {
-            id: None,
-            display_name: name.to_string(),
-            tax_id: tax_id.to_string(),
-            kind: CustomerKind::Business,
-            address: "Calle Cliente 1".to_string(),
-            postal_code: "28002".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            id_type: None,
-        })
-    }
-
     fn fixture() -> Fixture {
         let conn = test_conn();
-        let company = Company::from_input(CompanyInput {
-            legal_name: "Demo SL".to_string(),
-            tax_id: "B00000000".to_string(),
-            address: "Calle Demo 1".to_string(),
-            postal_code: "28001".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            default_series: Some("A".to_string()),
-        });
+        let company = company();
         insert_company(&conn, &company).expect("company");
-        let first = customer("Cliente Demo", "00000000T");
-        let other = customer("Otro Cliente", "11111111H");
+        let first = customer();
+        // Otro id (uuid nuevo de `customer()`), otro nombre y NIF.
+        let other = Customer {
+            display_name: "Otro Cliente".to_string(),
+            tax_id: "11111111H".to_string(),
+            ..customer()
+        };
         upsert_customer(&conn, &first).expect("customer");
         upsert_customer(&conn, &other).expect("other customer");
         Fixture {

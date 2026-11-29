@@ -10,8 +10,19 @@ use crate::domain::invoice::{
 use crate::domain::settings::AppSettingsInput;
 use crate::domain::tax::TerritoryFlag;
 
-fn memory_conn() -> Connection {
-    super::test_conn()
+/// Ajustes por defecto con el onboarding hecho; cada test cambia solo lo que prueba.
+pub(crate) fn settings_input() -> AppSettingsInput {
+    AppSettingsInput {
+        export_dir: None,
+        default_territory_flags: crate::domain::settings::default_flags(),
+        onboarding_completed: true,
+        verifactu_endpoint_name: crate::domain::settings::default_endpoint_name(),
+        certificate_password_mode: "session".to_string(),
+        qr_environment: "test".to_string(),
+        aeat_sending_enabled: false,
+        verifactu_environment: "test".to_string(),
+        production_confirmed: false,
+    }
 }
 
 pub(crate) fn company() -> Company {
@@ -72,7 +83,7 @@ pub(crate) fn invoice(company_id: String, customer_id: String) -> Invoice {
 
 #[test]
 fn persists_company_customer_and_invoice_draft() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -88,7 +99,7 @@ fn persists_company_customer_and_invoice_draft() {
 
 #[test]
 fn audit_events_are_append_only() {
-    let conn = memory_conn();
+    let conn = test_conn();
     conn.execute(
         "INSERT INTO audit_events (id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash)
          VALUES ('a1', 'invoice', 'i1', 'invoice_issued', 'tester', '2026-05-28T00:00:00Z', 'payload', NULL, 'hash')",
@@ -107,7 +118,7 @@ fn audit_events_are_append_only() {
 }
 #[test]
 fn lists_persisted_records() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -122,7 +133,7 @@ fn lists_persisted_records() {
 
 #[test]
 fn filters_invoices_by_series_kind_status_and_search() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     let other_customer = Customer::from_input(CustomerInput {
@@ -216,7 +227,7 @@ fn filters_invoices_by_series_kind_status_and_search() {
 
 #[test]
 fn paginates_invoice_audit_and_fiscal_lists() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -279,7 +290,7 @@ fn paginates_invoice_audit_and_fiscal_lists() {
 
 #[test]
 fn updates_company_without_recreating_it() {
-    let conn = memory_conn();
+    let conn = test_conn();
     let company = company();
     insert_company(&conn, &company).expect("company insert");
 
@@ -309,28 +320,24 @@ fn updates_company_without_recreating_it() {
 
 #[test]
 fn persists_app_settings_for_onboarding() {
-    let conn = memory_conn();
+    let conn = test_conn();
 
     let defaults = get_app_settings(&conn).expect("default settings");
     assert!(!defaults.onboarding_completed);
     assert_eq!(defaults.verifactu_endpoint_name, "SistemaVerifactuPruebas");
     assert_eq!(
         defaults.default_territory_flags,
-        vec!["CommonTerritory", "VeriFactu"]
+        vec![TerritoryFlag::CommonTerritory, TerritoryFlag::VeriFactu]
     );
 
     let saved = update_app_settings(
         &conn,
         AppSettingsInput {
             export_dir: Some("C:\\CumpleFactura\\Exports".to_string()),
-            default_territory_flags: vec!["CommonTerritory".to_string(), "VeriFactu".to_string()],
-            onboarding_completed: true,
             verifactu_endpoint_name: "SistemaVerifactuSelloPruebas".to_string(),
             certificate_password_mode: "env".to_string(),
             qr_environment: "production".to_string(),
-            aeat_sending_enabled: false,
-            verifactu_environment: "test".to_string(),
-            production_confirmed: false,
+            ..settings_input()
         },
     )
     .expect("save settings");
@@ -396,12 +403,37 @@ fn persists_app_settings_for_onboarding() {
     assert!(update_app_settings(&conn, invalid_qr).is_err());
 }
 
+/// Ajustes guardados con las banderas como texto se leen como `TerritoryFlag`; una bandera
+/// desconocida en la petición se rechaza al deserializar.
+#[test]
+fn reads_stored_territory_flags_as_enum() {
+    let conn = test_conn();
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES ('app', ?1, 'x')",
+        params![
+            r#"{"export_dir":null,"default_territory_flags":["CommonTerritory","TicketBaiBizkaia"],"onboarding_completed":true,"updated_at":"x"}"#
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        get_app_settings(&conn).unwrap().default_territory_flags,
+        vec![
+            TerritoryFlag::CommonTerritory,
+            TerritoryFlag::TicketBaiBizkaia
+        ]
+    );
+    assert!(serde_json::from_str::<AppSettingsInput>(
+        r#"{"export_dir":null,"default_territory_flags":["Otro"],"onboarding_completed":true}"#
+    )
+    .is_err());
+}
+
 /// S3: envío real apagado y pruebas por defecto; producción solo con confirmación;
 /// en pruebas nunca se usa un endpoint de producción.
 #[test]
 fn aeat_sending_settings_require_confirmation_for_production() {
     use fiscal_contract::endpoints::EndpointName;
-    let conn = memory_conn();
+    let conn = test_conn();
     let defaults = get_app_settings(&conn).unwrap();
     assert!(!defaults.aeat_sending_enabled);
     assert_eq!(defaults.verifactu_environment, "test");
@@ -480,7 +512,7 @@ fn aeat_sending_settings_require_confirmation_for_production() {
 
 #[test]
 fn upserts_and_lists_company_products() {
-    let conn = memory_conn();
+    let conn = test_conn();
     let company = company();
     insert_company(&conn, &company).expect("company insert");
 
@@ -517,7 +549,7 @@ fn upserts_and_lists_company_products() {
 
 #[test]
 fn upserts_customer_by_id_without_replace_delete() {
-    let conn = memory_conn();
+    let conn = test_conn();
     let first = customer();
     upsert_customer(&conn, &first).expect("customer insert");
 
@@ -557,7 +589,7 @@ fn reserve_invoice_number(
 
 #[test]
 fn reserves_invoice_numbers_by_company_year_and_series() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     insert_company(&conn, &company).expect("company insert");
 
@@ -585,7 +617,7 @@ fn reserves_invoice_numbers_by_company_year_and_series() {
 
 #[test]
 fn configures_invoice_series_and_initial_sequence() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     insert_company(&conn, &company).expect("company insert");
 
@@ -620,7 +652,7 @@ fn configures_invoice_series_and_initial_sequence() {
 
 #[test]
 fn rejects_series_next_number_not_after_existing_invoice() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -655,7 +687,7 @@ fn rejects_series_next_number_not_after_existing_invoice() {
 
 #[test]
 fn series_format_is_locked_once_invoices_are_issued() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -729,7 +761,7 @@ fn series_format_is_locked_once_invoices_are_issued() {
 
 #[test]
 fn backup_database_creates_sqlite_file() {
-    let conn = memory_conn();
+    let conn = test_conn();
     let target = std::env::temp_dir().join(format!(
         "cumplefactura-test-{}.sqlite3",
         uuid::Uuid::new_v4()
@@ -745,7 +777,7 @@ fn backup_database_creates_sqlite_file() {
 
 #[test]
 fn fiscal_records_track_issued_and_voided_chain() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -764,7 +796,7 @@ fn fiscal_records_track_issued_and_voided_chain() {
         None,
     );
     let audit_hash = audit_event.chain_hash();
-    insert_issued_invoice(&mut conn, &issued, &alta_hash, None, &audit_event)
+    insert_issued_invoice_from_draft(&mut conn, &issued, &alta_hash, None, &audit_event, None)
         .expect("issued invoice");
 
     let records = list_fiscal_records(&conn).expect("fiscal records");
@@ -843,7 +875,7 @@ fn fiscal_records_track_issued_and_voided_chain() {
 
 #[test]
 fn fiscal_records_are_append_only() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -861,7 +893,7 @@ fn fiscal_records_are_append_only() {
         alta_hash.clone(),
         None,
     );
-    insert_issued_invoice(&mut conn, &issued, &alta_hash, None, &audit_event)
+    insert_issued_invoice_from_draft(&mut conn, &issued, &alta_hash, None, &audit_event, None)
         .expect("issued invoice");
 
     let update = conn.execute(
@@ -876,7 +908,7 @@ fn fiscal_records_are_append_only() {
 
 #[test]
 fn rectifying_invoice_marks_source_rectified_and_keeps_link() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -894,7 +926,7 @@ fn rectifying_invoice_marks_source_rectified_and_keeps_link() {
         None,
     );
     let source_audit_hash = source_event.chain_hash();
-    insert_issued_invoice(&mut conn, &source, &source_hash, None, &source_event)
+    insert_issued_invoice_from_draft(&mut conn, &source, &source_hash, None, &source_event, None)
         .expect("source issued");
 
     let (rectifying, _) = Invoice::issue(InvoiceIssueInput {
@@ -935,12 +967,13 @@ fn rectifying_invoice_marks_source_rectified_and_keeps_link() {
         rectifying_hash.clone(),
         Some(source_audit_hash),
     );
-    insert_issued_invoice(
+    insert_issued_invoice_from_draft(
         &mut conn,
         &rectifying,
         &rectifying_hash,
         Some(&source_hash),
         &rectifying_event,
+        None,
     )
     .expect("rectifying insert");
 
@@ -963,7 +996,7 @@ fn rectifying_invoice_marks_source_rectified_and_keeps_link() {
 
 #[test]
 fn fiscal_export_and_aeat_submission_are_recorded_once() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -979,7 +1012,15 @@ fn fiscal_export_and_aeat_submission_are_recorded_once() {
         "F".repeat(64),
         None,
     );
-    insert_issued_invoice(&mut conn, &issued, &"F".repeat(64), None, &audit_event).expect("issued");
+    insert_issued_invoice_from_draft(
+        &mut conn,
+        &issued,
+        &"F".repeat(64),
+        None,
+        &audit_event,
+        None,
+    )
+    .expect("issued");
 
     let hash = "A".repeat(64);
     let export_id = insert_fiscal_export(
@@ -1054,7 +1095,8 @@ pub(crate) fn issued_invoice_with_export(conn: &mut Connection) -> (String, Stri
         "F".repeat(64),
         None,
     );
-    insert_issued_invoice(conn, &issued, &"F".repeat(64), None, &audit_event).expect("issued");
+    insert_issued_invoice_from_draft(conn, &issued, &"F".repeat(64), None, &audit_event, None)
+        .expect("issued");
     let export_id = insert_fiscal_export(
         conn,
         &issued.id,
@@ -1070,7 +1112,7 @@ pub(crate) fn issued_invoice_with_export(conn: &mut Connection) -> (String, Stri
 
 #[test]
 fn transport_errors_are_stored_listed_newest_first_and_allow_retry() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let (invoice_id, export_id) = issued_invoice_with_export(&mut conn);
     let response = fiscal_contract::messages::InvokeSubmitResponse {
         xml_sha256: "A".repeat(64),
@@ -1142,15 +1184,10 @@ fn transport_errors_are_stored_listed_newest_first_and_allow_retry() {
     update_app_settings(
         &conn,
         AppSettingsInput {
-            export_dir: None,
-            default_territory_flags: vec!["CommonTerritory".to_string()],
-            onboarding_completed: true,
-            verifactu_endpoint_name: "SistemaVerifactuPruebas".to_string(),
-            certificate_password_mode: "session".to_string(),
-            qr_environment: "test".to_string(),
-            aeat_sending_enabled: false,
+            default_territory_flags: vec![TerritoryFlag::CommonTerritory],
             verifactu_environment: "production".to_string(),
             production_confirmed: true,
+            ..settings_input()
         },
     )
     .expect("switch to production environment");
@@ -1166,7 +1203,7 @@ fn transport_errors_are_stored_listed_newest_first_and_allow_retry() {
 
 #[test]
 fn loads_invoice_pdf_data() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -1183,7 +1220,7 @@ fn loads_invoice_pdf_data() {
 
 #[test]
 fn anulacion_requires_a_reason() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let event = AuditEvent::invoice_voided("x".to_string(), "t".to_string(), "h".to_string(), None);
     let err = insert_anulacion_record(
         &mut conn,
@@ -1201,7 +1238,7 @@ fn anulacion_requires_a_reason() {
 
 #[test]
 fn company_logo_is_copied_validated_and_cleared() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     insert_company(&conn, &company).expect("company");
     let dir = std::env::temp_dir().join(format!("cumplefactura-logo-{}", uuid::Uuid::new_v4()));
@@ -1392,7 +1429,7 @@ fn submit_anulacion(conn: &mut Connection, invoice_id: &str, export_id: &str, st
 
 #[test]
 fn anulacion_stays_pending_until_aeat_accepts_it() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let (invoice_id, _) = issued_invoice_with_export(&mut conn);
     let export_id = pending_anulacion(&mut conn, &invoice_id, "2026-05-28T10:05:00Z");
     assert_eq!(
@@ -1435,7 +1472,7 @@ fn last_audit_action(conn: &Connection, invoice_id: &str) -> String {
 
 #[test]
 fn rejected_anulacion_stays_in_chain_and_invoice_is_void_rejected() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let (invoice_id, _) = issued_invoice_with_export(&mut conn);
     let export_id = pending_anulacion(&mut conn, &invoice_id, "2026-05-28T10:05:00Z");
 
@@ -1522,7 +1559,7 @@ fn rejected_anulacion_stays_in_chain_and_invoice_is_void_rejected() {
 
 #[test]
 fn desisting_rejected_anulacion_returns_invoice_to_issued() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let (invoice_id, _) = issued_invoice_with_export(&mut conn);
     // Solo se desiste de una anulación rechazada.
     assert_eq!(
@@ -1558,7 +1595,7 @@ fn desisting_rejected_anulacion_returns_invoice_to_issued() {
 
 #[test]
 fn anulacion_rejected_because_alta_is_missing_proposes_sin_registro_previo() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let (invoice_id, _) = issued_invoice_with_export(&mut conn);
     assert!(latest_anulacion_rejection(&conn, &invoice_id)
         .unwrap()
@@ -1600,7 +1637,7 @@ fn anulacion_rejected_because_alta_is_missing_proposes_sin_registro_previo() {
 
 #[test]
 fn alta_submissions_never_change_invoice_status() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let (invoice_id, alta_export) = issued_invoice_with_export(&mut conn);
     let mut response = aeat_response("rejected");
     response.xml_sha256 = "A".repeat(64);
@@ -1670,7 +1707,7 @@ fn count(conn: &Connection, table: &str) -> i64 {
 
 #[test]
 fn failed_issue_after_reserving_leaves_no_gap_nor_orphans() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company");
@@ -1712,7 +1749,7 @@ fn failed_issue_after_reserving_leaves_no_gap_nor_orphans() {
 
 #[test]
 fn generation_time_comes_from_backend_and_cannot_go_back() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company");
@@ -1771,7 +1808,7 @@ fn generation_time_comes_from_backend_and_cannot_go_back() {
 
 #[test]
 fn same_number_in_series_preview_xml_qr_and_pdf() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company");
@@ -1877,7 +1914,7 @@ fn migration_keeps_number_of_already_issued_invoices() {
 
 #[test]
 fn line_treatment_and_surcharge_round_trip_and_old_lines_read_as_s1() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company insert");
@@ -1958,7 +1995,7 @@ fn n4_edit_parties(conn: &Connection, company: &Company, customer: &Customer) {
 
 #[test]
 fn n4_editing_parties_after_issue_keeps_pdf_and_xml() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company");
@@ -2008,7 +2045,7 @@ fn n4_editing_parties_after_issue_keeps_pdf_and_xml() {
 
 #[test]
 fn n4_drafts_read_parties_live() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company");
@@ -2023,7 +2060,7 @@ fn n4_drafts_read_parties_live() {
 
 #[test]
 fn n4_issue_archives_alta_xml_with_record_hash() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company");
@@ -2085,7 +2122,7 @@ fn n4_issue_archives_alta_xml_with_record_hash() {
 
 #[test]
 fn n4_failed_issue_leaves_no_archived_xml() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company");
@@ -2108,7 +2145,7 @@ fn n4_failed_issue_leaves_no_archived_xml() {
 
 #[test]
 fn n4_migration_backfills_issued_invoices_only() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let company = company();
     let customer = customer();
     insert_company(&conn, &company).expect("company");
@@ -2185,7 +2222,7 @@ fn app_data_dir_is_resolved_only_in_db_mod() {
 
 #[test]
 fn change_is_not_saved_when_its_audit_event_fails() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     // Fuera de una transacción el evento se rechaza: cambio y evento van siempre juntos.
     assert_eq!(
         audit_change(&conn, "company", "c1", "company_created", &"x").unwrap_err(),
@@ -2272,7 +2309,7 @@ fn two_instances_on_the_same_file_cannot_fork_the_audit_chain() {
 
 #[test]
 fn export_file_is_removed_when_its_event_is_not_recorded() {
-    let conn = memory_conn();
+    let conn = test_conn();
     let path = std::env::temp_dir().join(format!("cf-export-{}.json", uuid::Uuid::new_v4()));
     let target = path.to_str().expect("utf8").to_string();
     let write = || fs::write(&path, "{}").map_err(|err| err.to_string());
@@ -2342,7 +2379,7 @@ fn estado_envio_is_migration_17_and_reaches_databases_with_n_applied() {
 /// pendiente» y «anulación rechazada»; antes fallaba al no conocer esos estados.
 #[test]
 fn invoice_detail_reads_void_pending_and_void_rejected() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let (invoice_id, _) = issued_invoice_with_export(&mut conn);
     let export_id = pending_anulacion(&mut conn, &invoice_id, "2026-05-28T10:05:00Z");
     let pending = get_invoice_detail(&conn, &invoice_id).expect("detail pending");
@@ -2362,7 +2399,7 @@ fn invoice_detail_reads_void_pending_and_void_rejected() {
 /// último registro de la empresa (otra copia de la app pudo añadir uno entretanto).
 #[test]
 fn anulacion_with_stale_previous_record_is_rejected() {
-    let mut conn = memory_conn();
+    let mut conn = test_conn();
     let (invoice_id, _) = issued_invoice_with_export(&mut conn);
     pending_anulacion(&mut conn, &invoice_id, "2026-05-28T10:05:00Z");
     let export_id = pending_anulacion_export(&conn, &invoice_id)

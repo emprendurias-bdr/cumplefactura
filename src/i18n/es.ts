@@ -435,7 +435,6 @@ export const es = {
   "vf.certificado": "Certificado",
   "vf.hasta": "hasta {fecha}",
   "vf.cola": "Cola de envío",
-  "vf.sinCola": "No hay",
   "vf.otros": "SII · TicketBAI · FACe",
   "vf.noDisponible": "No disponible todavía",
   "vf.certificadoAyuda": "Certificado de la empresa o de quien la represente. En escritorio no sale de tu equipo.",

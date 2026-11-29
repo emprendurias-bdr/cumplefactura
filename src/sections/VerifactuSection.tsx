@@ -1,6 +1,6 @@
 /**
  * Verifactu (UX_UI.md §Pantallas 4, maquetas 4–5). Hero «Estado fiscal» con «Comprobar integridad».
- * Un solo aviso honesto: esta versión no envía sola ni tiene cola; envías tú y reintentas tú.
+ * Aviso de que la cola de remisión (S4) envía sola; en «Conexión» se ve lo que le queda pendiente.
  * Factura elegida + sus 5 pasos; envío (VerifactuEnvio); envíos a la AEAT (F3, con «Reintentar»
  * para los «Sin confirmar»); cadena de registros; conexión y certificado (caducidad leída en la
  * comprobación previa). Lo técnico va dentro de «Herramientas técnicas» (VerifactuTecnico).
@@ -15,7 +15,7 @@ import { Card } from "../ui/Card";
 import { DataTable } from "../ui/DataTable";
 import { Field, Select } from "../ui/Field";
 import { Accent, Hero } from "../ui/Hero";
-import { chainSize, chainStatus, expiryStatus, preflightStatus, recordType, sendingStatus, submissionStatus } from "../ui/status";
+import { chainSize, chainStatus, expiryStatus, preflightStatus, recordType, remisionStatus, sendingStatus, submissionStatus } from "../ui/status";
 import { StatusChip } from "../ui/StatusChip";
 import { Stepper } from "../ui/Stepper";
 import type { VerifactuSubmissionSummary } from "../types";
@@ -157,7 +157,11 @@ export function VerifactuSection(c: Ctx) {
             <dt>{t("vf.entorno")}</dt>
             <dd><StatusChip status={sendingStatus(m.sendingEnvironment, m.sendingEnabled)} detail={m.sendingEnabled ? envLabel(m.sendingEndpoint) : t("envioEstado.apagado")} /></dd>
             <dt>{t("vf.cola")}</dt>
-            <dd><span className="bdr-chip bdr-chip--neu">— {t("vf.sinCola")}</span></dd>
+            <dd>
+              {vf.remision ? (
+                <StatusChip status={remisionStatus(vf.remision.pending, false)} detail={vf.remision.pending ? String(vf.remision.pending) : undefined} />
+              ) : <span className="bdr-chip bdr-chip--neu">— {t("vf.noDisponible")}</span>}
+            </dd>
             <dt>{t("vf.otros")}</dt>
             <dd><span className="bdr-chip bdr-chip--neu">— {t("vf.noDisponible")}</span></dd>
           </dl>

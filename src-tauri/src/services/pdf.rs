@@ -931,20 +931,20 @@ pub(crate) mod tests {
     fn qr_texts_are_not_smaller_than_any_invoice_data() {
         // DocQR v0.5.0 apdo. 3: «QR tributario:» y la leyenda, iguales o mayores que el resto
         // de datos de la factura. Solo el título («Factura») queda por encima.
-        let invoice = sample_invoice();
-        let heading = invoice_sheet(&invoice, QrEnvironment::Production)
-            .expect("sheet")
-            .heading_size;
-        let page = first_page(&invoice, QrEnvironment::Production);
-        let sizes: Vec<f64> = page
+        let page = first_page(&sample_invoice(), QrEnvironment::Production);
+        let size_of = |text: &str| -> f64 {
+            let at = page.find(&format!("({text}) Tj")).expect(text);
+            let tf = page[..at].rfind(" Tf\n").expect("Tf");
+            page[..tf].rsplit(' ').next().unwrap().parse().unwrap()
+        };
+        let max_data = page
             .split(" Tf\n")
-            .filter_map(|s| s.rsplit(' ').next()?.parse().ok())
-            .collect();
-        assert!(sizes.contains(&QR_TEXT_SIZE), "{sizes:?}");
-        assert!(
-            sizes.iter().all(|s| *s <= QR_TEXT_SIZE || *s == heading),
-            "{sizes:?}"
-        );
+            .filter_map(|s| s.rsplit(' ').next()?.parse::<f64>().ok())
+            .filter(|size| *size < size_of("Factura"))
+            .fold(0.0, f64::max);
+        assert!(size_of("QR tributario:") >= max_data, "max data {max_data}");
+        let legend = "Factura verificable en la sede electr\\363nica de la AEAT";
+        assert!(size_of(legend) >= max_data, "max data {max_data}");
         // La leyenda cabe en una línea dentro de los márgenes.
         assert!(LEFT + text_width(VERIFACTU_LEGEND, QR_TEXT_SIZE) < RIGHT);
     }

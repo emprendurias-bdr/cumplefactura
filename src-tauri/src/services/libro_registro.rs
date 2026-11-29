@@ -329,7 +329,7 @@ mod tests {
             .skip(1)
             .map(|line| {
                 let fixed = line.split_once(";venta_nacional").expect("fila").0;
-                let total = fixed.rsplitn(5, ';').nth(3).expect("total");
+                let total = fixed.rsplit(';').nth(3).expect("total");
                 total.replace(',', "").parse::<i64>().expect("céntimos")
             })
             .sum()

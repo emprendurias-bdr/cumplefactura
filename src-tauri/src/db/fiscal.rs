@@ -668,7 +668,9 @@ pub fn latest_anulacion_rejection(
     conn: &Connection,
     invoice_id: &str,
 ) -> Result<Option<AnulacionRejection>, String> {
-    let row: Option<(String, String, Option<String>, Option<String>, String)> = conn
+    // (envío, fecha, código, descripción, errores JSON)
+    type RejectionRow = (String, String, Option<String>, Option<String>, String);
+    let row: Option<RejectionRow> = conn
         .query_row(
             "SELECT s.id, s.submitted_at, s.codigo_error, s.descripcion_error, s.errores_json
              FROM fiscal_records fr

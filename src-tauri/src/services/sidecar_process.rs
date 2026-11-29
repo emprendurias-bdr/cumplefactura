@@ -305,8 +305,10 @@ mod tests {
         };
         assert!(flags(&manual).is_empty());
 
-        let mut off_in_production = AppSettings::default();
-        off_in_production.verifactu_environment = "production".to_string();
+        let off_in_production = AppSettings {
+            verifactu_environment: "production".to_string(),
+            ..AppSettings::default()
+        };
         assert_eq!(
             flags(&launch(&off_in_production, true)),
             ["--allow-aeat"],

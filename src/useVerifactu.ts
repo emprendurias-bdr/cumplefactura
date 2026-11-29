@@ -14,7 +14,8 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
-import { t } from "./i18n/es";
+import { errorText, t } from "./i18n/es";
+import { ISSUED_STATUSES } from "./lib/progress";
 import { isMissingCommand } from "./lib/tauri";
 import type {
   AnulacionRejection,
@@ -24,6 +25,7 @@ import type {
   VerifactuSubmissionSummary,
   VerifactuXmlResult,
 } from "./types";
+import { toast } from "./ui/Toast";
 import { action, need, run, type Model } from "./useCumpleFactura";
 
 /** Una hora: reintento mínimo de la Orden HAC/1177/2024, art. 16.4. */
@@ -49,10 +51,12 @@ export function useVerifactu(m: Model) {
   const [remision, setRemision] = useState<RemisionStatus | null>(null);
   const [remisionRunning, setRemisionRunning] = useState(false);
 
-  const issuedInvoices = m.invoices.filter((item) => ["Issued", "VoidPending", "VoidRejected", "Void", "Rectified"].includes(item.status));
+  const issuedInvoices = m.invoices.filter((item) => ISSUED_STATUSES.includes(item.status));
   const selected = m.invoices.find((item) => item.id === selectedId) ?? issuedInvoices[0] ?? null;
   const needsPassword = m.passwordMode !== "env";
-  const canPreflight = Boolean(submission) && (!needsPassword || certificatePassword.length > 0);
+  /** Modo sesión sin contraseña escrita: ni comprobación previa ni «Reintentar ahora». */
+  const passwordMissing = needsPassword && !certificatePassword;
+  const canPreflight = Boolean(submission) && !passwordMissing;
   const waitUntil = remision?.next_attempt_at ? Date.parse(remision.next_attempt_at) : 0;
   // Última respuesta guardada de la factura elegida (la lista va de la más reciente a la más antigua).
   const submitResult = submissions.find((row) => row.invoice_id === selected?.id) ?? null;
@@ -199,8 +203,8 @@ export function useVerifactu(m: Model) {
     try {
       return await invoke<AnulacionRejection | null>("invoice_anulacion_rejection", { invoiceId });
     } catch (error) {
-      if (isMissingCommand(error)) return null;
-      return run(() => Promise.reject(error));
+      if (!isMissingCommand(error)) toast(errorText(error), "err");
+      return null;
     }
   }
 
@@ -248,6 +252,7 @@ export function useVerifactu(m: Model) {
     certificatePassword,
     setCertificatePassword,
     needsPassword,
+    passwordMissing,
     submitPreflight,
     submitResult,
     submissions,
@@ -263,7 +268,7 @@ export function useVerifactu(m: Model) {
     remisionRunning,
     /** «Reintentar ahora»: la misma vuelta de la cola, lanzada por la persona. */
     retryNow: () => runRemision(false),
-    canRetryNow: Boolean(remision?.pending) && !remisionRunning && (!needsPassword || certificatePassword.length > 0),
+    canRetryNow: Boolean(remision?.pending) && !remisionRunning && !passwordMissing,
     loadSubmissions,
   };
 }

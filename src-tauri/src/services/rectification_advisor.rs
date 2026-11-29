@@ -79,7 +79,7 @@ pub fn advise(input: RectificationAdviceInput) -> RectificationAdvice {
         source_refs: vec![
             "src-tauri/resources/xsd/verifactu/SuministroInformacion.xsd: ClaveTipoFacturaType R1-R5".to_string(),
             "src-tauri/resources/xsd/verifactu/SuministroInformacion.xsd: ClaveTipoRectificativaType S/I".to_string(),
-            "C:\\03 LEGISLACION\\AEAT\\FACTURACION Y SIF\\05 DOCUMENTACION TECNICA AEAT\\01 VERIFACTU\\SuministroInformacion VERI-FACTU.xsd".to_string(),
+            "C:\\03 LEGISLACION\\legislacion_icac_revision\\AEAT\\FACTURACION Y SIF\\05 DOCUMENTACION TECNICA AEAT\\01 VERIFACTU\\SuministroInformacion VERI-FACTU.xsd".to_string(),
         ],
         notes: vec![
             scenario_note.to_string(),

@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { t } from "../i18n/es";
+import { aeatErrors } from "../lib/format";
 import { invoiceDate, isoDate } from "../lib/invoiceDate";
 import { formatCents } from "../lib/moneyFormat";
 import { invoiceNumber } from "../lib/numberProposal";
@@ -154,7 +155,7 @@ export function FacturaDetalle(c: Ctx) {
           }
         >
           {t("ficha.anulacionRechazadaTexto")}
-          {(rejection?.errores.length ? rejection.errores : rejection ? [{ codigo: rejection.codigo_error, descripcion: rejection.descripcion_error }] : []).map((error, index) => (
+          {(rejection ? aeatErrors(rejection) : []).map((error, index) => (
             <span key={index}>
               <br />
               {error.codigo ? <span className="m">{t("ficha.codigoError", { c: error.codigo })}</span> : null}

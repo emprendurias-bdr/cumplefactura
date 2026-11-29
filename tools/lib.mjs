@@ -99,13 +99,8 @@ export function commandExists(command, extraCandidates = []) {
 export function windowsDriverCandidates(command, edgeDriverPath = null) {
   const home = process.env.USERPROFILE ?? process.env.HOME ?? "";
   if (command === "tauri-driver.exe") return home ? [resolve(home, ".cargo/bin/tauri-driver.exe")] : [];
-  if (command === "msedgedriver.exe") {
-    return [
-      resolve(root, "node_modules/.bin/msedgedriver.cmd"),
-      resolve(root, "node_modules/msedgedriver/bin/msedgedriver.exe"),
-      edgeDriverPath,
-    ].filter(Boolean);
-  }
+  // msedgedriver lo descarga el paquete `edgedriver`; su ruta llega en `edgeDriverPath`.
+  if (command === "msedgedriver.exe") return edgeDriverPath ? [edgeDriverPath] : [];
   return [];
 }
 

@@ -26,6 +26,9 @@ export type FiscalProgress = {
   csv: string | null;
 };
 
+/** Estados con número y registro de alta: emitida, rectificada o en cualquier fase de anulación. */
+export const ISSUED_STATUSES: readonly string[] = ["Issued", "Rectified", "VoidPending", "VoidRejected", "Void"];
+
 export const STEP_KEYS: StepKey[] = ["emitida", "registro", "xml", "enviada", "aceptada"];
 
 export function fiscalProgress(
@@ -34,7 +37,7 @@ export function fiscalProgress(
   exports: ExportLike[] = [],
   submissions: SubmissionLike[] = [],
 ): FiscalProgress {
-  const issued = ["Issued", "VoidPending", "VoidRejected", "Void", "Rectified"].includes(invoice.status) && (invoice.number ?? 0) > 0;
+  const issued = ISSUED_STATUSES.includes(invoice.status) && (invoice.number ?? 0) > 0;
   const recorded =
     issued &&
     records.some(

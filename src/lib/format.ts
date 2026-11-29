@@ -1,5 +1,6 @@
 /** Helpers puros UI: formato, factories de form, totales, filtros. */
 import type {
+  AeatError,
   Company,
   CompanyForm,
   Customer,
@@ -13,11 +14,18 @@ import type {
   Product,
   ProductForm,
 } from "../types";
+import { t } from "../i18n/es.ts"; // con extensión: lo importan los tests de node
 import { PAGE_SIZE } from "../types.ts"; // con extensión: lo importan los tests de node
 
 /** Acorta huellas para tablas: `C02E·77B4` (la completa va en `title`). */
 export function short(value?: string | null) {
   return value ? `${value.slice(0, 4)}·${value.slice(-4)}` : "—";
+}
+
+/** S1: códigos de error de la AEAT; sin lista, el código y la descripción sueltos de la respuesta. */
+export function aeatErrors(row: { errores?: AeatError[]; codigo_error: string | null; descripcion_error: string | null }): AeatError[] {
+  if (row.errores?.length) return row.errores;
+  return row.codigo_error || row.descripcion_error ? [{ codigo: row.codigo_error, descripcion: row.descripcion_error }] : [];
 }
 
 /** Compone código de serie (opcionalmente con año fiscal). */
@@ -30,7 +38,7 @@ export function resolvedSeriesCode(code: string, year: number, includeYear: bool
 export function newInvoiceLine(): InvoiceLineForm {
   return {
     id: `line-${Date.now()}-${Math.round(Math.random() * 1_000_000)}`,
-    description: "Servicio profesional",
+    description: t("linea.porDefecto"),
     quantity: "1",
     unit_price_euros: "100",
     discount_rate_percent: "0",
@@ -72,8 +80,8 @@ export function emptyCustomerForm(): CustomerForm {
 export function emptyProductForm(): ProductForm {
   return {
     sku: "SVC-001",
-    name: "Servicio profesional",
-    description: "Servicio profesional",
+    name: t("linea.porDefecto"),
+    description: t("linea.porDefecto"),
     kind: "Service",
     unit_price_euros: "100",
     tax_rate_percent: "21",

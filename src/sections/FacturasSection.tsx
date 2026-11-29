@@ -12,10 +12,11 @@ import { invoiceDate } from "../lib/invoiceDate";
 import { formatCents } from "../lib/moneyFormat";
 import { invoiceNumber } from "../lib/numberProposal";
 import { quarterRange, recurringOrigin } from "../lib/periods";
+import { ISSUED_STATUSES } from "../lib/progress";
 import { href } from "../lib/routes";
 import { go } from "../shell/useRoute";
 import { SEARCH_ID } from "../shell/Shell";
-import type { InvoiceSummary } from "../types";
+import { PAGE_SIZE, type InvoiceSummary } from "../types";
 import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
 import { DataTable, type Column } from "../ui/DataTable";
@@ -29,7 +30,7 @@ import { Stepper } from "../ui/Stepper";
 import { AnularDialog } from "./AnularDialog";
 import { customerName, invoiceProgress, type Ctx } from "./ctx";
 
-const STATUSES = ["Draft", "Issued", "Rectified", "VoidPending", "VoidRejected", "Void"] as const;
+const STATUSES = ["Draft", ...ISSUED_STATUSES];
 const KINDS = ["Complete", "Simplified", "Rectifying"] as const;
 const SENDING = ["sinEnviar", "sinConfirmar", "aceptada", "conErrores", "rechazada"] as const;
 
@@ -225,7 +226,7 @@ export function FacturasSection(c: Ctx) {
                   {t("comun.anterior")}
                 </Button>
                 <span className="m bdr-small">{t("comun.pagina", { n: m.pages.invoice + 1 })}</span>
-                <Button size="sm" variant="ghost" disabled={m.invoices.length < 25} onClick={() => void m.changePage("invoice", m.pages.invoice + 1)}>
+                <Button size="sm" variant="ghost" disabled={m.invoices.length < PAGE_SIZE} onClick={() => void m.changePage("invoice", m.pages.invoice + 1)}>
                   {t("comun.siguiente")}
                 </Button>
                 <strong className="m">{formatCents(pageTotal)}</strong>

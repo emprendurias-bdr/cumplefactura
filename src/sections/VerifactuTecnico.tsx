@@ -8,6 +8,7 @@ import { t } from "../i18n/es";
 import { ActivityLog } from "../ui/ActivityLog";
 import { Button } from "../ui/Button";
 import { Field, Input } from "../ui/Field";
+import { PAGE_SIZE } from "../types";
 import type { Ctx } from "./ctx";
 
 export function VerifactuTecnico({ m, vf }: Ctx) {
@@ -49,7 +50,16 @@ export function VerifactuTecnico({ m, vf }: Ctx) {
           <dt>{t("tecnico.comprobacion")}</dt>
           <dd>
             {pre
-              ? `${pre.status} · ${pre.endpoint_name} · certificado ${pre.certificate_loaded ? "cargado" : "no cargado"} (${pre.certificate_source ?? "—"}) · AEAT habilitada ${pre.aeat_calls_enabled ? "sí" : "no"} · producción ${pre.production_enabled ? "sí" : "no"} · llamada externa ${pre.external_call_performed ? "sí" : "no"} · bloqueos: ${pre.blockers.join(", ") || "ninguno"}`
+              ? t("tecnico.comprobacionResumen", {
+                  estado: pre.status,
+                  entorno: pre.endpoint_name,
+                  certificado: t(pre.certificate_loaded ? "tecnico.certCargado" : "tecnico.certNoCargado"),
+                  origen: pre.certificate_source ?? "—",
+                  aeat: t(pre.aeat_calls_enabled ? "comun.si" : "comun.no"),
+                  produccion: t(pre.production_enabled ? "comun.si" : "comun.no"),
+                  externa: t(pre.external_call_performed ? "comun.si" : "comun.no"),
+                  bloqueos: pre.blockers.join(", ") || t("comun.ninguno"),
+                })
               : "—"}
           </dd>
           <dt>{t("tecnico.respuesta")}</dt>
@@ -80,7 +90,7 @@ export function VerifactuTecnico({ m, vf }: Ctx) {
         <div className="cf-row">
           <Button size="sm" variant="ghost" disabled={m.pages.audit === 0} onClick={() => void m.changePage("audit", m.pages.audit - 1)}>{t("comun.anterior")}</Button>
           <span className="m bdr-small">{t("comun.pagina", { n: m.pages.audit + 1 })}</span>
-          <Button size="sm" variant="ghost" disabled={m.audit.length < 25} onClick={() => void m.changePage("audit", m.pages.audit + 1)}>{t("comun.siguiente")}</Button>
+          <Button size="sm" variant="ghost" disabled={m.audit.length < PAGE_SIZE} onClick={() => void m.changePage("audit", m.pages.audit + 1)}>{t("comun.siguiente")}</Button>
         </div>
       </div>
     </details>

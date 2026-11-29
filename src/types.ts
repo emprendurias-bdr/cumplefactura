@@ -203,7 +203,7 @@ export type RectificationAdvice = {
   notes: string[];
   warnings: string[];
 };
-export type BackupResult = { target_path: string; status: string; notes: string[] };
+export type BackupResult = ExportResult;
 /** F3: `status` = validated-only · restored · rolled_back; `safety_backup_path` y `chain_ok` tras restaurar. */
 export type BackupRestoreResult = {
   source_path: string;
@@ -458,18 +458,10 @@ export type RecurringInvoice = {
   updated_at: string;
 };
 /** Entrada de `recurring_save` / `recurring_preview`: sin `id` crea; con `id` actualiza. */
-export type RecurringInput = {
-  id?: string;
-  company_id: string;
-  customer_id: string;
-  label: string;
-  series_code: string;
-  frequency: Frequency;
-  day_of_period: number;
-  start_date: string;
-  end_date?: string | null;
-  template: { lines: InvoiceLineInput[]; notes: string };
-};
+export type RecurringInput = Pick<
+  RecurringInvoice,
+  "company_id" | "customer_id" | "label" | "series_code" | "frequency" | "day_of_period" | "start_date" | "template"
+> & { id?: string; end_date?: string | null };
 export type RecurringRun = { period_key: string; run_date: string; total_cents: number };
 export type RecurringGenerateResult = { created: string[]; skipped: string[] };
 
@@ -488,14 +480,6 @@ export type InvoiceFilterForm = {
 };
 
 /** Formulario de configuración de serie. */
-export type SeriesForm = {
-  label: string;
-  series_code: string;
-  fiscal_year: number;
-  include_year: boolean;
-  separator: string;
-  padding: number;
-  next_number: number;
-};
+export type SeriesForm = Pick<InvoiceSeriesConfig, "label" | "series_code" | "fiscal_year" | "include_year" | "separator" | "padding" | "next_number">;
 
 export const PAGE_SIZE = 25;

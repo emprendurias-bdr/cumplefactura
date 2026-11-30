@@ -10,7 +10,7 @@ Fecha: 2026-10-30. Base para el plan de rediseño que ejecutará Opus 5.5. Sin c
 | Frontend | React 19 + TypeScript 5.8 + Vite 7. Sin router, sin gestor de estado, sin librería de componentes. Iconos `lucide-react`. CSS plano en `src/styles.css`. |
 | Backend local | Rust: `commands/` (37 comandos Tauri) → `domain/` (factura, totales, rectificativa, tax, settings) → `db/` (SQLite, 8 migraciones, triggers append-only) → `services/` (audit hash-chain, PDF básico, XML VERI*FACTU + XSD, cadena fiscal, sidecars HMAC loopback, transporte AEAT preflight). |
 | Calidad | Gate regulatorio PowerShell (`validate:regulatory`), contrato UI (`verify-ui-contract.mjs`: invocaciones TS vs comandos Rust), smoke navegador con mock Tauri, E2E desktop con tauri-driver, secret scan, matriz de evidencias con ledger SHA-256. Evidencias versionadas en `tests/regulatory/evidence/` (ruido en diffs). |
-| Docs | `PRODUCT_BRIEF`, `MODULE_CONTRACT`, `REGULATORY_*`, `docs/UX_UI.md` (rediseño BDR v2), `docs/IMPLEMENTACION_UX_UI.md` (5 fases), 6 maquetas HTML/PNG, inventario funcional y competitivo (2026-10-21), `cumplefactura.md` (research de mercado mayo 2026). |
+| Docs | `PRODUCT_BRIEF`, `MODULE_CONTRACT`, `REGULATORY_*`, `docs/UX_UI.md` (rediseño BDR v2), `docs/archivo/IMPLEMENTACION_UX_UI.md` (5 fases), 6 maquetas HTML/PNG, inventario funcional y competitivo (2026-10-21), `cumplefactura.md` (research de mercado mayo 2026). |
 
 Limitación de este entorno: el registro npm devuelve 403 a través del proxy, así que no pude instalar dependencias ni compilar ninguna rama aquí. Todo lo visual sale de capturas versionadas en las ramas.
 
@@ -45,7 +45,7 @@ Qué rescatar (cherry-pick manual, no merge): `sidecar_http.rs` + sus adaptacion
 
 ## 4. Funcionalidades: lo que existe hoy
 
-Según código en main (detalle en `docs/INVENTARIO_FUNCIONAL_Y_ANALISIS_COMPETITIVO_2026-10-21.md`):
+Según código en main (detalle en `docs/archivo/INVENTARIO_FUNCIONAL_Y_ANALISIS_COMPETITIVO_2026-10-21.md`):
 
 - **Emisión**: empresas, clientes, catálogo de productos, series configurables por ejercicio, editor de líneas (cantidad, precio, dto, IVA, IRPF), borrador → emisión con número asignado por Rust, huella AEAT, auditoría append-only. Rectificativas R1–R5 con método I/S y asistente de causa. Anulación.
 - **Salida**: PDF básico sin QR (main) / PDF con QR tributario (estrella), JSON, CSV, XML VERI*FACTU alta y anulación validados contra XSD, auditoría JSON con verificación de cadena. Backup SQLite (restore solo valida, no restaura).

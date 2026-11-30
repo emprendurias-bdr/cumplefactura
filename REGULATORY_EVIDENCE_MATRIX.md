@@ -92,9 +92,9 @@ Evidence output:
 - No AEAT network transmission is performed by the gate: the sidecar smoke runs without `--allow-aeat`.
 - VERI*FACTU records are sent unsigned by design (RD 1007/2023 art. 16.3; Orden HAC/1177/2024 arts. 3-5); AEAT authenticates the TLS client certificate. The No VERI*FACTU mode is out of v1.
 - Only the local Rust sidecar opens the certificate and connects to AEAT; the app talks to it over `127.0.0.1` with a per-session HMAC secret delivered over stdin.
-- Production endpoints require `--allow-production`, which the app never passes in v1; the default endpoint is `SistemaVerifactuPruebas`.
+- Production endpoints require `--allow-production`, which the app passes only when real sending is on and the production environment was confirmed in Settings (`CUMPLEFACTURA_SIDECAR_ALLOW_AEAT` never enables it); the default endpoint is `SistemaVerifactuPruebas`.
 - Real mTLS acceptance is proven only by the manual `tools/homolog-verifactu.mjs` run plus the redacted external acceptance manifest.
-- In v1 the certificate password comes from `CUMPLEFACTURA_CERT_PASSWORD_<ID>` or `CUMPLEFACTURA_CERT_PASSWORD`, and certificate expiry is not checked by the preflight.
+- The certificate password is typed per session and kept in memory by default (ADR-002); `env` mode reads `CUMPLEFACTURA_CERT_PASSWORD_<ID>` or `CUMPLEFACTURA_CERT_PASSWORD`, and there is no OS keychain yet. The preflight reports certificate expiry, untested with a real FNMT certificate on Windows.
 - On Linux, OpenSSL 3 cannot open legacy-encrypted PKCS#12 files without the legacy provider; Windows (SChannel) is the supported runtime.
 - SII, TicketBAI and FACe are out of v1 scope; no SII/foral transmission scope promised.
 - Core E2E gate exercises real Rust domain/db/services with in-memory SQLite, XSD-valid XML, PDF and an `xml_exported` record; it does not start the sidecar, use certificates or call AEAT.

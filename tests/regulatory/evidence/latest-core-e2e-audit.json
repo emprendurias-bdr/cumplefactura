@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-11-29T19:59:39.200837900+00:00",
+  "generated_at": "2026-11-30T17:23:39.328544400+00:00",
   "invoices": [
     {
-      "id": "1860d859-c93d-48c7-bec2-c1d908f1f0c8",
-      "company_id": "e2ae0ee7-9ea7-4983-9eb5-527197fec356",
-      "customer_id": "ef4c2e07-da94-4a3e-9d4c-35aa1d7041fb",
+      "id": "ad0edc3e-57c1-4cb5-b88d-854b198e2539",
+      "company_id": "7684d70f-307c-4996-8dd8-b2049298eed8",
+      "customer_id": "b6c55f2a-b871-4437-af21-a35f6675eea2",
       "fiscal_year": 2026,
       "series": "VENDI2026",
       "number": 7,
@@ -14,8 +14,8 @@
       "rectification_reason_code": null,
       "rectification_method": null,
       "total_cents": 12100,
-      "fiscal_hash": "43EF44A1ADD1E3772D66BDCCF71F321F5961734F86344F610986EBD5F75BA73C",
-      "created_at": "2026-11-29T19:59:38.823263+00:00",
+      "fiscal_hash": "231D115FF1E747DF68D554DB1A83F58699D8CCB7567B4BB5DA6268018E0693AC",
+      "created_at": "2026-11-30T17:23:38.922030900+00:00",
       "issued_at": "2026-05-31T10:00:00+02:00",
       "due_date": null,
       "paid_cents": 0,
@@ -27,34 +27,34 @@
   ],
   "audit_events": [
     {
-      "id": "4bf43e0c-7988-4418-81b9-979c5d5c996f",
-      "entity_id": "1860d859-c93d-48c7-bec2-c1d908f1f0c8",
+      "id": "af027393-20fb-4ea1-8419-a70ef4d1848c",
+      "entity_id": "ad0edc3e-57c1-4cb5-b88d-854b198e2539",
       "action": "invoice_issued",
       "actor": "core-e2e",
-      "occurred_at": "2026-11-29T19:59:38.823493200+00:00",
-      "payload_hash": "43EF44A1ADD1E3772D66BDCCF71F321F5961734F86344F610986EBD5F75BA73C",
-      "previous_hash": "acadb1081d3e400d888db3be0a9bc4879cee9165036d29af5253ff7c2917dcb7",
-      "hash": "3b25584ef327f60d6067e0909b1733cd0a81ec9f84172160cd29ad19f2e18feb"
+      "occurred_at": "2026-11-30T17:23:38.922150+00:00",
+      "payload_hash": "231D115FF1E747DF68D554DB1A83F58699D8CCB7567B4BB5DA6268018E0693AC",
+      "previous_hash": "8ccd1e399a3fe065e7df1b2f139571590b56184c88784492a0d182d7a3ec8c4a",
+      "hash": "36f7e27f59f4ab0ae8a2d69c1a8be7bdf327461072c947810ab048c368e3cfee"
     },
     {
-      "id": "cacce745-a297-4f9c-9ef5-5d56e9384201",
-      "entity_id": "9227b837-541f-4728-85f5-a37e77b2e4d4",
+      "id": "6ed99886-1efb-4d65-8a5d-5c3cf513b877",
+      "entity_id": "c96f2785-80bd-407f-b737-6d616e3824e3",
       "action": "series_saved",
       "actor": "Usuario@DESKTOP-DDUA9T0",
-      "occurred_at": "2026-11-29T19:59:38.821474200+00:00",
-      "payload_hash": "f86bccfd1f8b12f5f93a681709d5e520d640f0e63beb59cbd1b525c1c0d613d9",
+      "occurred_at": "2026-11-30T17:23:38.920866300+00:00",
+      "payload_hash": "3667d96bb7a16a8faec7d9777fd4095cef335802e865dd61603611a3fb0635c4",
       "previous_hash": null,
-      "hash": "acadb1081d3e400d888db3be0a9bc4879cee9165036d29af5253ff7c2917dcb7"
+      "hash": "8ccd1e399a3fe065e7df1b2f139571590b56184c88784492a0d182d7a3ec8c4a"
     }
   ],
   "fiscal_records": [
     {
-      "id": "7beab68b-6490-450c-8fbf-e97746bfad74",
-      "company_id": "e2ae0ee7-9ea7-4983-9eb5-527197fec356",
-      "invoice_id": "1860d859-c93d-48c7-bec2-c1d908f1f0c8",
+      "id": "ef5c4d52-944d-43ae-89a1-a5ba87e71216",
+      "company_id": "7684d70f-307c-4996-8dd8-b2049298eed8",
+      "invoice_id": "ad0edc3e-57c1-4cb5-b88d-854b198e2539",
       "record_type": "Alta",
-      "generated_at": "2026-11-29T21:59:38+02:00",
-      "fiscal_hash": "43EF44A1ADD1E3772D66BDCCF71F321F5961734F86344F610986EBD5F75BA73C",
+      "generated_at": "2026-11-30T19:23:38+02:00",
+      "fiscal_hash": "231D115FF1E747DF68D554DB1A83F58699D8CCB7567B4BB5DA6268018E0693AC",
       "previous_fiscal_hash": null,
       "xml_path": null,
       "status": "created"
@@ -67,8 +67,8 @@
     "issue_count": 0,
     "last_hash_by_company": [
       {
-        "company_id": "e2ae0ee7-9ea7-4983-9eb5-527197fec356",
-        "last_hash": "43EF44A1ADD1E3772D66BDCCF71F321F5961734F86344F610986EBD5F75BA73C"
+        "company_id": "7684d70f-307c-4996-8dd8-b2049298eed8",
+        "last_hash": "231D115FF1E747DF68D554DB1A83F58699D8CCB7567B4BB5DA6268018E0693AC"
       }
     ],
     "issues": []

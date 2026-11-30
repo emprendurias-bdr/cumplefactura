@@ -1,6 +1,6 @@
 # CumpleFactura external readiness
 
-- Generated: 2026-11-29T20:00:57.193Z
+- Generated: 2026-11-30T17:26:16.200Z
 - Status: blocked
 - Blockers: 6
 - Warnings: 0

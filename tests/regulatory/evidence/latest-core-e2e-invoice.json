@@ -1,6 +1,6 @@
 {
-  "id": "1860d859-c93d-48c7-bec2-c1d908f1f0c8",
-  "company_id": "e2ae0ee7-9ea7-4983-9eb5-527197fec356",
+  "id": "ad0edc3e-57c1-4cb5-b88d-854b198e2539",
+  "company_id": "7684d70f-307c-4996-8dd8-b2049298eed8",
   "company_legal_name": "Demo CumpleFactura SL",
   "company_tax_id": "B00000000",
   "customer_display_name": "Cliente Demo",
@@ -19,10 +19,10 @@
   "taxable_base_cents": 10000,
   "tax_cents": 2100,
   "total_cents": 12100,
-  "fiscal_hash": "43EF44A1ADD1E3772D66BDCCF71F321F5961734F86344F610986EBD5F75BA73C",
+  "fiscal_hash": "231D115FF1E747DF68D554DB1A83F58699D8CCB7567B4BB5DA6268018E0693AC",
   "issued_at": "2026-05-31T10:00:00+02:00",
   "num_serie": "VENDI202607",
-  "record_generated_at": "2026-11-29T21:59:38+02:00",
+  "record_generated_at": "2026-11-30T19:23:38+02:00",
   "lines": [
     {
       "description": "Servicio profesional",

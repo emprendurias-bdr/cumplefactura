@@ -1,6 +1,6 @@
 # CumpleFactura external acceptance evidence
 
-- Generated: 2026-11-29T19:59:50.259Z
+- Generated: 2026-11-30T17:23:51.910Z
 - Status: not_provided
 - Validation: passed
 - Provider: n/a

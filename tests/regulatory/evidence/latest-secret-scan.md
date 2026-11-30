@@ -1,8 +1,8 @@
 # CumpleFactura secret scan
 
-- Generated: 2026-11-29T19:59:49.813Z
+- Generated: 2026-11-30T17:23:51.388Z
 - Status: passed
-- Files scanned: 320
+- Files scanned: 331
 - Findings: 0
 
 ## Findings

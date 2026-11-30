@@ -50,9 +50,9 @@
         <sf:TipoUsoPosibleMultiOT>S</sf:TipoUsoPosibleMultiOT>
         <sf:IndicadorMultiplesOT>N</sf:IndicadorMultiplesOT>
       </sf:SistemaInformatico>
-      <sf:FechaHoraHusoGenRegistro>2026-11-29T21:59:38+02:00</sf:FechaHoraHusoGenRegistro>
+      <sf:FechaHoraHusoGenRegistro>2026-11-30T19:23:38+02:00</sf:FechaHoraHusoGenRegistro>
       <sf:TipoHuella>01</sf:TipoHuella>
-      <sf:Huella>43EF44A1ADD1E3772D66BDCCF71F321F5961734F86344F610986EBD5F75BA73C</sf:Huella>
+      <sf:Huella>231D115FF1E747DF68D554DB1A83F58699D8CCB7567B4BB5DA6268018E0693AC</sf:Huella>
     </sf:RegistroAlta>
   </sfLR:RegistroFactura>
 </sfLR:RegFactuSistemaFacturacion>

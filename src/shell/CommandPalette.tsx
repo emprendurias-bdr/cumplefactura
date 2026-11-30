@@ -3,29 +3,21 @@
  * <dialog> nativo; flechas mueven la selección, Enter navega, Esc cierra. Sin animación
  * (--mov-instant para la paleta, §4.11). Estado: texto buscado y fila activa.
  */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Icon } from "../components/Icon";
 import { t } from "../i18n/es";
+import { fold } from "../lib/format";
+import { useDialog } from "../ui/useDialog";
 
 export type Command = { id: string; label: string; hint?: string; hash: string };
 
-const fold = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-
 export function CommandPalette({ open, commands, onClose }: { open: boolean; commands: Command[]; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      setQuery("");
-      setActive(0);
-      dialog.showModal();
-    }
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
+  const ref = useDialog(open, () => {
+    setQuery("");
+    setActive(0);
+  });
 
   const shown = commands.filter((item) => fold(`${item.label} ${item.hint ?? ""}`).includes(fold(query))).slice(0, 12);
 

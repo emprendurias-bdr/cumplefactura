@@ -7,6 +7,7 @@
  */
 import { useState } from "react";
 import { t } from "../i18n/es";
+import { ABONO_TOTALS } from "../lib/format";
 import { formatCents } from "../lib/moneyFormat";
 import { invoiceNumber } from "../lib/numberProposal";
 import { href } from "../lib/routes";
@@ -24,14 +25,13 @@ import { customerName, type Ctx } from "./ctx";
 const SCENARIOS = ["Article80OneTwoOrLegalError", "Article80Three", "Article80Four", "Other", "SimplifiedInvoice"] as const;
 const REASONS = ["R1", "R2", "R3", "R4", "R5"] as const;
 const STEPS = ["rect.paso1", "rect.paso2", "rect.paso3", "rect.paso4"] as const;
-const ABONO = { base: -1000, iva: -210 };
 
 export function RectificativaWizard({ m, route }: Ctx) {
   const [step, setStep] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const source = m.invoices.find((item) => item.id === route.id);
   if (!source || source.status !== "Issued") {
-    return <EmptyState text={t("rect.noRectificable")} action={<a className="bdr-btn bdr-btn--secondary" href="#/facturas">{t("ficha.volver")}</a>} />;
+    return <EmptyState text={t("rect.noRectificable")} action={<a className="bdr-btn bdr-btn--secondary" href={href({ section: "facturas" })}>{t("ficha.volver")}</a>} />;
   }
   const number = invoiceNumber(source) ?? "";
   const steps = STEPS.map((key, index) => ({ label: t(key), state: index < step ? ("done" as const) : index === step ? ("current" as const) : ("future" as const) }));
@@ -93,7 +93,7 @@ export function RectificativaWizard({ m, route }: Ctx) {
 
       {step >= 2 ? (
         <Card title={t("rect.paso3")}>
-          <Callout tone="warn" title={t("rect.abonoTitulo", { base: formatCents(ABONO.base), iva: formatCents(ABONO.iva), total: formatCents(ABONO.base + ABONO.iva) })}>
+          <Callout tone="warn" title={t("rect.abonoTitulo", { base: formatCents(ABONO_TOTALS.base), iva: formatCents(ABONO_TOTALS.iva), total: formatCents(ABONO_TOTALS.total) })}>
             {t("rect.abono")}
           </Callout>
           <dl className="cf-dl">
@@ -114,7 +114,7 @@ export function RectificativaWizard({ m, route }: Ctx) {
       <ConfirmDialog
         open={confirming}
         title={t("rect.confirmTitulo")}
-        consequences={[t("rect.c1", { n: number }), t("rect.c2", { total: formatCents(ABONO.base + ABONO.iva) }), t("rect.c3")]}
+        consequences={[t("rect.c1", { n: number }), t("rect.c2", { total: formatCents(ABONO_TOTALS.total) }), t("rect.c3")]}
         irreversible={t("rect.irreversible")}
         verb={t("rect.verbo")}
         acknowledge
@@ -123,7 +123,7 @@ export function RectificativaWizard({ m, route }: Ctx) {
         onConfirm={async () => {
           if (await m.issueRectifyingInvoice(source.id)) {
             setConfirming(false);
-            go("#/facturas");
+            go(href({ section: "facturas" }));
           }
         }}
       />

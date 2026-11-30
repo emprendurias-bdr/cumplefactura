@@ -20,6 +20,7 @@ import { Accent, Hero } from "../ui/Hero";
 import { Skeleton, useDelayedLoading } from "../ui/Skeleton";
 import { documentStatus } from "../ui/status";
 import { StatusChip } from "../ui/StatusChip";
+import { Tabs } from "../ui/Tabs";
 import { customerName, type Ctx } from "./ctx";
 import { DocumentoEditor } from "./DocumentoEditor";
 
@@ -62,13 +63,7 @@ function DocumentList({ c, tab }: { c: Ctx; tab: DocTab }) {
         title={<>{t("facturas.tus")} <Accent>{t(`docs.${tab}`)}</Accent></>}
         primary={docs.available === false ? undefined : <a className="bdr-btn bdr-btn--primary" href={href({ section: "documentos", tab, id: "nuevo" })}>{t(`docs.nuevo.${tab}`)}</a>}
       />
-      <nav className="cf-tabs" aria-label={t("nav.documentos")}>
-        {DOC_TABS.map((item) => (
-          <a key={item} href={href({ section: "documentos", tab: item })} aria-current={item === tab ? "page" : undefined}>
-            {t(`docs.tab.${item}`)}
-          </a>
-        ))}
-      </nav>
+      <Tabs label={t("nav.documentos")} items={DOC_TABS} current={tab} href={(item) => href({ section: "documentos", tab: item })} text={(item) => t(`docs.tab.${item}`)} />
 
       {docs.available === false ? (
         <EmptyState title={t("docs.proximamenteTitulo")} text={t("docs.proximamente")} />

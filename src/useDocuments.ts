@@ -10,8 +10,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { errorText, t } from "./i18n/es";
+import { action, need, run } from "./lib/action";
 import { href } from "./lib/routes";
-import { isMissingCommand } from "./lib/tauri";
+import { isMissingCommand, quiet } from "./lib/tauri";
 import { go } from "./shell/useRoute";
 import type {
   CommercialDocument,
@@ -23,7 +24,7 @@ import type {
   Invoice,
 } from "./types";
 import { toast } from "./ui/Toast";
-import { action, need, run, type Model } from "./useCumpleFactura";
+import type { Model } from "./useCumpleFactura";
 
 export function useDocuments(m: Model) {
   const [items, setItems] = useState<CommercialDocumentSummary[]>([]);
@@ -35,16 +36,14 @@ export function useDocuments(m: Model) {
 
   async function loadSeries() {
     if (!m.company) return;
-    try {
-      setSeries(await invoke<CommercialSeriesConfig[]>("commercial_series_list", { companyId: m.company.id }));
-    } catch {
-      setSeries([]);
-    }
+    const companyId = m.company.id;
+    setSeries(await quiet(() => invoke<CommercialSeriesConfig[]>("commercial_series_list", { companyId }), []));
   }
   const configureSeries = action(
     t("ok.seriesDocs"),
     async (rows: Pick<CommercialSeriesConfig, "kind" | "series_code" | "padding">[]) => {
       const owner = need(m.company, t("error.sinEmpresa"));
+      // En serie: si una falla, las siguientes no se envían y el toast muestra el error.
       for (const row of rows)
         await invoke<CommercialSeriesConfig>("commercial_series_configure", { input: { company_id: owner.id, kind: row.kind, series_code: row.series_code, padding: row.padding } });
     },
@@ -53,31 +52,34 @@ export function useDocuments(m: Model) {
 
   async function load(kind: CommercialKind, status = "") {
     if (!m.company) return;
+    const companyId = m.company.id;
     setLoading(true);
-    try {
-      const result = await invoke<{ items: CommercialDocumentSummary[]; total: number }>("commercial_document_list", {
-        filters: { company_id: m.company.id, kind, status: status || null, customer_id: null, year: null },
-        pagination: { limit: 200, offset: 0 },
-      });
+    const result = await quiet(
+      () =>
+        invoke<{ items: CommercialDocumentSummary[]; total: number }>("commercial_document_list", {
+          filters: { company_id: companyId, kind, status: status || null, customer_id: null, year: null },
+          // La lista de documentos no pagina en pantalla: se piden hasta 200 de una vez.
+          pagination: { limit: 200, offset: 0 },
+        }),
+      null,
+      (error) => (isMissingCommand(error) ? setAvailable(false) : toast(errorText(error), "err")),
+    );
+    if (result) {
       setItems(result.items);
       setTotal(result.total);
       setAvailable(true);
-    } catch (error) {
-      if (isMissingCommand(error)) setAvailable(false);
-      else toast(errorText(error), "err");
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   }
 
-  async function open(id: string) {
-    setCurrent(null);
-    try {
-      setCurrent(await run(() => invoke<CommercialDocument>("commercial_document_get", { id })));
-    } catch {
-      // El toast ya dijo qué pasa.
-    }
-  }
+  const open = action(
+    null,
+    (id: string) => {
+      setCurrent(null);
+      return invoke<CommercialDocument>("commercial_document_get", { id });
+    },
+    setCurrent,
+  );
 
   const keep = async (doc: CommercialDocument) => {
     setCurrent(doc);

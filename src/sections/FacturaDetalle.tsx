@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { t } from "../i18n/es";
-import { aeatErrors } from "../lib/format";
+import { aeatErrors, totalsRows } from "../lib/format";
 import { invoiceDate, isoDate } from "../lib/invoiceDate";
 import { formatCents } from "../lib/moneyFormat";
 import { invoiceNumber } from "../lib/numberProposal";
@@ -63,7 +63,7 @@ export function FacturaDetalle(c: Ctx) {
     ? { ...listed, ...detail, company_id: detail.company_id ?? "", customer_id: detail.customer_id ?? "", kind: detail.kind ?? "Complete", status: detail.status ?? "Draft", total_cents: detail.totals.total_cents }
     : listed;
   if (!invoice) {
-    return m.detailLoading || m.loading ? <Skeleton /> : <EmptyState text={t("ficha.noEncontrada")} action={<a className="bdr-btn bdr-btn--secondary" href="#/facturas">{t("ficha.volver")}</a>} />;
+    return m.detailLoading || m.loading ? <Skeleton /> : <EmptyState text={t("ficha.noEncontrada")} action={<a className="bdr-btn bdr-btn--secondary" href={href({ section: "facturas" })}>{t("ficha.volver")}</a>} />;
   }
 
   const totals = detail?.totals ?? null;
@@ -78,14 +78,7 @@ export function FacturaDetalle(c: Ctx) {
   const origin = recurringOrigin(invoice.recurring_label, invoice.recurring_period_key);
   // `tax_cents` de Rust es IVA + recargo de equivalencia (CuotaTotal): se enseñan por separado.
   const surcharge = (detail?.lines ?? []).reduce((sum, line) => sum + (line.surcharge_cents ?? 0), 0);
-  const rows = totals
-    ? [
-        { label: t("totales.base"), cents: totals.taxable_base_cents },
-        { label: t("totales.iva"), cents: totals.tax_cents - surcharge },
-        ...(surcharge ? [{ label: t("totales.recargo"), cents: surcharge }] : []),
-        { label: t("totales.irpf"), cents: -totals.withholding_cents },
-      ]
-    : [];
+  const rows = totals ? totalsRows({ ...totals, vat_cents: totals.tax_cents - surcharge, surcharge_cents: surcharge }) : [];
 
   const activity: Activity[] = [
     { id: "creada", when: invoice.created_at ?? null, what: t("ficha.creada"), type: t("ficha.tipoFactura") },
@@ -134,7 +127,7 @@ export function FacturaDetalle(c: Ctx) {
           draft ? (
             <a className="bdr-btn bdr-btn--primary" href={href({ section: "facturas", id: invoice.id, action: "editar" })}>{t("ficha.editar")}</a>
           ) : issued && progress.summary !== "aceptada" ? (
-            <Button variant="primary" icon="send" onClick={() => { vf.selectInvoice(invoice.id); go("#/verifactu"); }}>
+            <Button variant="primary" icon="send" onClick={() => { vf.selectInvoice(invoice.id); go(href({ section: "verifactu" })); }}>
               {t("facturas.enviar")}
             </Button>
           ) : undefined

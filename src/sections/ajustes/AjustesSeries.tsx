@@ -100,6 +100,7 @@ function DocumentSeries({ docs, companyId }: { docs: Ctx["docs"]; companyId: str
   }, [companyId]);
   useEffect(() => setRows(docs.series), [docs.series]);
   const edit = (kind: string, change: Partial<CommercialSeriesConfig>) => setRows((all) => all.map((row) => (row.kind === kind ? { ...row, ...change } : row)));
+  // Por posición: las filas locales son una copia de `docs.series` en el mismo orden.
   const changed = rows.some((row, i) => row.series_code !== docs.series[i]?.series_code || row.padding !== docs.series[i]?.padding);
 
   return (

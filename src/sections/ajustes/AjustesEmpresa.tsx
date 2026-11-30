@@ -6,6 +6,7 @@
  * leer la carpeta de datos (CSP `img-src 'self' asset: data:` sin protocolo de archivos activado).
  */
 import { t } from "../../i18n/es";
+import { baseName } from "../../lib/format";
 import type { CompanyForm } from "../../types";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -62,7 +63,7 @@ export function AjustesEmpresa({ m }: Ctx) {
           <span className="cf-sheet__logo m" aria-hidden="true">{logo ? t("preview.logo") : "—"}</span>
           {logo ? (
             <span className="bdr-small">
-              {t("logo.actual")} <span className="m">{logo.split(/[\\/]/).pop()}</span>
+              {t("logo.actual")} <span className="m">{baseName(logo)}</span>
             </span>
           ) : (
             <span className="bdr-small bdr-muted">{t("logo.sinLogo")}</span>

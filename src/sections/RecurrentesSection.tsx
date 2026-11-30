@@ -46,7 +46,7 @@ function RecurringList({ m, rec }: Ctx) {
         label={`${t("nav.recurrentes")} · ${t("recurrentes.etiqueta")}`}
         title={<>{t("recurrentes.titulo")} <Accent>{t("recurrentes.recurrentes")}</Accent></>}
         secondary={unavailable ? undefined : <Button icon="refresh" onClick={() => void rec.generateDue()}>{t("recurrentes.generar")}</Button>}
-        primary={unavailable ? undefined : <a className="bdr-btn bdr-btn--primary" href="#/recurrentes/nueva">{t("recurrentes.nueva")}</a>}
+        primary={unavailable ? undefined : <a className="bdr-btn bdr-btn--primary" href={href({ section: "recurrentes", id: "nueva" })}>{t("recurrentes.nueva")}</a>}
       />
       {unavailable ? (
         <EmptyState title={t("recurrentes.proximamenteTitulo")} text={t("recurrentes.proximamente")} />
@@ -56,14 +56,14 @@ function RecurringList({ m, rec }: Ctx) {
             <StatCard
               value={rec.pendingDrafts ?? "—"}
               text={t("recurrentes.pendientes")}
-              extra={<a className="bdr-btn bdr-btn--ghost bdr-btn--sm" href="#/facturas">{t("recurrentes.verBorradores")}</a>}
+              extra={<a className="bdr-btn bdr-btn--ghost bdr-btn--sm" href={href({ section: "facturas" })}>{t("recurrentes.verBorradores")}</a>}
             />
             <StatCard value={rec.items.filter((item) => item.active).length} text={t("recurrentes.activas")} />
           </div>
           {skeleton ? (
             <Skeleton />
           ) : rec.items.length === 0 ? (
-            <EmptyState text={t("recurrentes.vacio")} action={<a className="bdr-btn bdr-btn--secondary" href="#/recurrentes/nueva">{t("recurrentes.nueva")}</a>} />
+            <EmptyState text={t("recurrentes.vacio")} action={<a className="bdr-btn bdr-btn--secondary" href={href({ section: "recurrentes", id: "nueva" })}>{t("recurrentes.nueva")}</a>} />
           ) : (
             <DataTable
               label={t("nav.recurrentes")}

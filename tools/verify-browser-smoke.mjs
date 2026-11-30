@@ -1,16 +1,22 @@
-// Browser smoke: Playwright against mocked Tauri invoke (local MVP flows) on the BDR UI (design.md).
-// Recorrido: primer arranque → cliente → producto → editor → emitir con confirmación → filtros →
-// XML → contraseña en memoria → comprobación previa → envío (CSV ficticio) → copias → presupuesto
-// → recurrente → borrador recurrente emitido desde la lista → cobro («Cobrada») → albaranes sin
-// precio que bloquean la emisión hasta poner precio → modo oscuro. Las observaciones salen en la ficha. Mantiene el formato de evidencia (latest-browser-smoke.json/png).
+// Smoke de navegador (paso browser_smoke del gate).
+//
+// Qué comprueba: la UI BDR (design.md) en Chromium headless con Playwright, sobre Vite y un
+//   mock local de invoke() de Tauri (browser-tauri-mock.mjs): no ejecuta Rust ni el sidecar.
+//   Recorrido: primer arranque → cliente → producto → editor → emitir con confirmación → filtros →
+//   XML → contraseña en memoria → comprobación previa → envío (CSV ficticio) → copias → presupuesto
+//   → recurrente → borrador recurrente emitido desde la lista → cobro («Cobrada») → albaranes sin
+//   precio que bloquean la emisión hasta poner precio → modo oscuro. Exige los límites visibles,
+//   que la contraseña no llegue al almacenamiento del navegador y la consola sin errores.
+//   Escribe latest-browser-smoke.json y .png (y copias con fecha, que no se versionan).
+// Cómo se ejecuta: `npm run validate:browser-smoke` (necesita los navegadores de Playwright).
+// Variables de entorno: CUMPLEFACTURA_BROWSER_SMOKE_PORT (1421 por defecto),
+//   CUMPLEFACTURA_CHROMIUM_PATH (Chromium del sistema si no coincide con Playwright).
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { installTauriMock, withViteServer } from "./browser-tauri-mock.mjs";
+import { evidenceDir, root } from "./lib.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const evidenceDir = resolve(root, "tests", "regulatory", "evidence");
 const port = Number(process.env.CUMPLEFACTURA_BROWSER_SMOKE_PORT ?? "1421");
 const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 const screenshotPath = resolve(evidenceDir, `browser-smoke-${timestamp}.png`);

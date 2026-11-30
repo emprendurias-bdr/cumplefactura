@@ -79,6 +79,7 @@ pub fn post_soap_to(
     envelope: &str,
     timeout: Duration,
 ) -> Result<HttpResponse, String> {
+    // shortcut: solo prueba la primera dirección DNS; si la AEAT publica varias y la primera cae, iterar con connect_timeout.
     let address = (target.host.as_str(), target.port)
         .to_socket_addrs()
         .map_err(|err| format!("dns_error: {err}"))?

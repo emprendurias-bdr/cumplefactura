@@ -1,20 +1,22 @@
-// External readiness: ¿qué falta para enviar a la AEAT de verdad? Normalmente "blocked".
+// Readiness externa (paso external_readiness del gate): ¿qué falta para enviar a la AEAT de verdad?
 //
-// No hace llamadas de red ni abre certificados: solo comprueba que existan el binario
-// del sidecar, su smoke, el certificado en el vault, las variables de entorno y la
-// evidencia de aceptación externa. Las rutas y referencias se redactan en la evidencia.
+// Qué comprueba: que la evidencia de escritorio Tauri pasó (ella ya cubre exe de release,
+//   tauri-driver y WebDriver), que existen el binario del sidecar y su smoke en verde, el
+//   certificado en el vault con su contraseña en el entorno, el permiso de envío real y la
+//   aceptación externa validada. Lo normal es `blocked`, y no falla el gate por ello.
+//   No hace llamadas de red ni abre certificados; rutas y referencias salen redactadas en
+//   latest-external-readiness.json/.md.
+// Cómo se ejecuta: `npm run validate:external-readiness`, después de los pasos cuya evidencia lee.
+// Variables de entorno: CUMPLEFACTURA_EXTERNAL_CERT_REF (vault://certs/<id>), CUMPLEFACTURA_CERT_VAULT_DIR,
+//   CUMPLEFACTURA_CERT_PASSWORD_<ID> o CUMPLEFACTURA_CERT_PASSWORD (solo se mira si existen),
+//   CUMPLEFACTURA_SIDECAR_ALLOW_AEAT y CARGO_TARGET_DIR.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { download as downloadEdgeDriver } from "edgedriver";
-import { cargoTargetDir, commandExists, evidenceDir, pathInfo, readJson, root, windowsDriverCandidates, writeEvidence } from "./lib.mjs";
+import { bullets, envEnabled, evidenceDir, evidenceMarkdown, pathInfo, readJson, releaseBinary, writeEvidence } from "./lib.mjs";
 
-const exeSuffix = process.platform === "win32" ? ".exe" : "";
-const releaseExe = resolve(cargoTargetDir(), `release/cumplefactura${exeSuffix}`);
-const releaseSidecar = resolve(cargoTargetDir(), `release/cumplefactura-sidecar${exeSuffix}`);
+const releaseSidecar = releaseBinary("cumplefactura-sidecar");
 const evidence = (name) => resolve(evidenceDir, `latest-${name}.json`);
-const resolvedEdgeDriverPath = await downloadEdgeDriver().catch(() => "");
 
-const envEnabled = (name) => ["1", "true", "yes", "on"].includes((process.env[name] ?? "").trim().toLowerCase());
 const envSet = (name) => Boolean((process.env[name] ?? "").trim());
 
 function section(id, title, checks) {
@@ -24,8 +26,6 @@ function section(id, title, checks) {
   return { id, title, status: blockers.length === 0 ? "ready" : "blocked", checks, blockers, warnings };
 }
 
-const tauriDriver = commandExists("tauri-driver.exe", windowsDriverCandidates("tauri-driver.exe"));
-const msedgeDriver = commandExists("msedgedriver.exe", windowsDriverCandidates("msedgedriver.exe", resolvedEdgeDriverPath));
 const tauriDesktopEvidence = readJson(evidence("tauri-desktop-e2e"));
 const sidecarSmoke = readJson(evidence("sidecar-smoke"));
 const externalAcceptance = readJson(evidence("external-acceptance-evidence"));
@@ -42,27 +42,6 @@ const certPasswordEnv = certId ? `CUMPLEFACTURA_CERT_PASSWORD_${certId.toUpperCa
 
 const sections = [
   section("tauri_desktop_e2e", "Tauri desktop E2E", [
-    {
-      id: "tauri_release_exe_exists",
-      ok: pathInfo(releaseExe).exists,
-      required: true,
-      detail: "Release executable must exist before desktop E2E can run.",
-      evidence: releaseExe,
-    },
-    {
-      id: "tauri_driver_available",
-      ok: tauriDriver.ok,
-      required: true,
-      detail: "tauri-driver is required for real Tauri WebDriver E2E.",
-      evidence: tauriDriver.paths,
-    },
-    {
-      id: "webdriver_available",
-      ok: msedgeDriver.ok,
-      required: true,
-      detail: "Microsoft Edge WebDriver is required for Windows Tauri/WebView2 desktop automation.",
-      evidence: msedgeDriver.paths,
-    },
     {
       id: "tauri_desktop_e2e_evidence_passed",
       ok: tauriDesktopEvidence?.status === "passed",
@@ -162,28 +141,20 @@ const result = {
   ],
 };
 
-const md = [
-  "# CumpleFactura external readiness",
-  "",
-  `- Generated: ${result.generated_at}`,
-  `- Status: ${result.status}`,
-  `- Blockers: ${blockers.length}`,
-  `- Warnings: ${warnings.length}`,
-  "",
-  "## Sections",
-  "",
-  "| Section | Status | Blockers |",
-  "|---|---:|---:|",
-  ...sections.map((item) => `| ${item.title} | ${item.status} | ${item.blockers.length} |`),
-  "",
-  "## Blockers",
-  "",
-  ...(blockers.length === 0 ? ["- none"] : blockers.map((item) => `- ${item.section}: ${item.id} - ${item.detail}`)),
-  "",
-  "## Limits",
-  "",
-  ...result.limits.map((limit) => `- ${limit}`),
-];
+const md = evidenceMarkdown(
+  "CumpleFactura external readiness",
+  result,
+  {
+    Sections: [
+      "| Section | Status | Blockers |",
+      "|---|---:|---:|",
+      ...sections.map((item) => `| ${item.title} | ${item.status} | ${item.blockers.length} |`),
+    ],
+    Blockers: blockers.length === 0 ? ["- none"] : blockers.map((item) => `- ${item.section}: ${item.id} - ${item.detail}`),
+    Limits: bullets(result.limits),
+  },
+  [`Blockers: ${blockers.length}`, `Warnings: ${warnings.length}`],
+);
 const { jsonPath, mdPath } = writeEvidence("external-readiness", result, md);
 
 console.log("CumpleFactura external readiness OK");

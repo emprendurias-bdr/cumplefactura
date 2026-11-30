@@ -17,7 +17,7 @@
 use cumplefactura_sidecar::config::{parse_args, parse_secret, SidecarConfig};
 use cumplefactura_sidecar::{server, AeatBackend};
 use fiscal_contract::messages::Handshake;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::process::ExitCode;
 
@@ -56,7 +56,7 @@ fn run() -> Result<(), String> {
     drop(stdout);
 
     std::thread::spawn(|| {
-        let _ = io::copy(&mut io::stdin().lock().take(u64::MAX), &mut io::sink());
+        let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
         std::process::exit(0);
     });
 

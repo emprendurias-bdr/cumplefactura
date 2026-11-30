@@ -1,7 +1,14 @@
-// Evidence matrix: regulatory evidence presence/shape for the gate.
+// Matriz de evidencias (paso evidence_matrix del gate).
+//
+// Qué comprueba: que cada fila de la sección «## Matrix» de REGULATORY_EVIDENCE_MATRIX.md
+//   cumple las reglas comunes (lib.mjs: matrixRowErrors), que existen las rutas citadas
+//   entre comillas invertidas en Source/Evidence y que «## Live Limits» declara los límites
+//   obligatorios. No escribe evidencia: solo informa por consola.
+// Cómo se ejecuta: `npm run validate:evidence-matrix` (o `node tools/verify-regulatory-evidence.mjs`).
+// Variables de entorno: ninguna.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { errorCollector, parseMatrixRows, root } from "./lib.mjs";
+import { errorCollector, finish, matrixRowErrors, parseMatrixRows, root } from "./lib.mjs";
 
 const matrix = readFileSync(resolve(root, "REGULATORY_EVIDENCE_MATRIX.md"), "utf8");
 const { errors, fail } = errorCollector();
@@ -30,34 +37,13 @@ function pathExists(token) {
   return existsSync(resolve(root, token));
 }
 
-function hasExecutableEvidence(value) {
-  return /\b(cargo test|npm run|gate step|tests?|tools\/|services::|db::|domain::)\b/i.test(value);
-}
-
 const rows = parseMatrixRows(matrix);
-
-if (rows.length < 10) {
-  fail(`Matrix has too few rows (${rows.length}); expected the active promise ledger.`);
-}
+matrixRowErrors(rows).forEach(fail);
 
 let checkedPaths = 0;
 
 rows.forEach((row, index) => {
   const rowNumber = index + 1;
-  for (const [field, value] of Object.entries(row)) {
-    if (!value || /^tbd$/i.test(value) || /\bpendiente\b/i.test(value)) {
-      fail(`Row ${rowNumber} (${row.promise}) has weak ${field}: ${value || "<empty>"}`);
-    }
-  }
-
-  if (!hasExecutableEvidence(row.evidence)) {
-    fail(`Row ${rowNumber} (${row.promise}) lacks executable evidence reference.`);
-  }
-
-  if (row.limit.length < 12) {
-    fail(`Row ${rowNumber} (${row.promise}) has an underspecified limit.`);
-  }
-
   for (const token of [...backtickTokens(row.source), ...backtickTokens(row.evidence)]) {
     if (!looksLikeCheckablePath(token)) {
       continue;
@@ -81,14 +67,9 @@ for (const requiredLimit of [
   }
 }
 
-if (errors.length > 0) {
-  console.error("Regulatory evidence matrix FAILED");
-  for (const error of errors) {
-    console.error(`- ${error}`);
-  }
-  process.exit(1);
-}
-
-console.log("Regulatory evidence matrix OK");
-console.log(`Rows: ${rows.length}`);
-console.log(`Checked path references: ${checkedPaths}`);
+finish(
+  "Regulatory evidence matrix",
+  errors.length === 0,
+  [`Rows: ${rows.length}`, `Checked path references: ${checkedPaths}`],
+  errors.map((error) => `- ${error}`),
+);

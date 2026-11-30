@@ -1,11 +1,17 @@
-// UI contract: invoke() names in src/**/*.{ts,tsx} vs Tauri commands registered in src-tauri/src/lib.rs,
-// plus visible labels, guards and limits of the fiscal workflow.
+// Contrato de UI (paso ui_contract del gate; también en CI).
+//
+// Qué comprueba: que los invoke() de src/**/*.{ts,tsx,js,jsx} coinciden con los comandos Tauri
+//   registrados en src-tauri/src/lib.rs (ninguno sobra ni falta), y que existen las etiquetas,
+//   guardas (disabled=…) y límites visibles del flujo fiscal, la declaración responsable leída
+//   de docs/legal y que la contraseña del certificado no va al almacenamiento del navegador.
+//   Imprime un resumen JSON; no escribe evidencia. Falla (exit 1) si falla cualquier comprobación.
+// Cómo se ejecuta: `npm run validate:ui-contract`.
+// Variables de entorno: ninguna.
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { root } from "./lib.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const srcDir = path.join(root, "src");
 
 function listSourceFiles(dir) {

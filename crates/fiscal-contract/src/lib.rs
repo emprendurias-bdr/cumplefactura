@@ -71,6 +71,7 @@ pub fn from_hex(text: &str) -> Option<Vec<u8>> {
     }
     (0..text.len())
         .step_by(2)
+        // `get` devuelve None si corta un carácter multibyte: el texto no ASCII se rechaza sin pánico.
         .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
         .collect()
 }
@@ -123,6 +124,7 @@ mod tests {
         assert_eq!(from_hex("00ABff"), Some(vec![0x00, 0xab, 0xff]));
         assert_eq!(from_hex("abc"), None);
         assert_eq!(from_hex("zz"), None);
+        assert_eq!(from_hex("aéa"), None);
         assert_eq!(
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

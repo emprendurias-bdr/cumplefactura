@@ -209,14 +209,7 @@ pub fn expiry_days(not_after: i64, now: i64) -> i64 {
 
 /// Rechazo antes de cualquier conexión saliente (HTTP 409).
 pub fn reject(code: &str) -> Rejection {
-    (
-        409,
-        ErrorResponse {
-            error: code.to_string(),
-            detail: None,
-            external_call_performed: false,
-        },
-    )
+    (409, ErrorResponse::new(code))
 }
 
 #[cfg(test)]
@@ -245,6 +238,14 @@ pub(crate) mod tests {
                 }),
                 calls: RefCell::new(Vec::new()),
                 not_after: None,
+            }
+        }
+
+        /// La conexión a la AEAT falla con `error` (sin respuesta HTTP).
+        pub fn failing(error: &str) -> Self {
+            Self {
+                response: Err(error.to_string()),
+                ..Self::answering(0, "")
             }
         }
     }
@@ -284,9 +285,12 @@ pub(crate) mod tests {
         }
     }
 
-    fn config(allow_aeat: bool, allow_production: bool) -> SidecarConfig {
+    /// Secreto de sesión de los tests (también lo usan los de `server`).
+    pub const SECRET: [u8; 32] = [7; 32];
+
+    pub fn config(allow_aeat: bool, allow_production: bool) -> SidecarConfig {
         SidecarConfig {
-            shared_secret: vec![7; 32],
+            shared_secret: SECRET.to_vec(),
             allow_aeat,
             allow_production,
             vault_dir: None,
@@ -415,11 +419,7 @@ pub(crate) mod tests {
 
     #[test]
     fn production_allowed_only_with_flag_and_network_errors_are_transport_errors() {
-        let backend = FakeBackend {
-            response: Err("connect_error: refused".to_string()),
-            calls: RefCell::new(Vec::new()),
-            not_after: None,
-        };
+        let backend = FakeBackend::failing("connect_error: refused");
         let result = invoke_submit(
             &config(true, true),
             &backend,
@@ -473,11 +473,7 @@ pub(crate) mod tests {
         assert_eq!(fault.soap_fault.as_deref(), Some("Client: Codigo[4102]"));
 
         for network in ["connect_error: refused", "read_error: timed out"] {
-            let unconfirmed = run(FakeBackend {
-                response: Err(network.to_string()),
-                calls: RefCell::new(Vec::new()),
-                not_after: None,
-            });
+            let unconfirmed = run(FakeBackend::failing(network));
             assert_eq!(unconfirmed.status, "transport_error");
             assert_eq!(unconfirmed.descripcion_error.as_deref(), Some(network));
             assert!(unconfirmed.csv.is_none() && unconfirmed.external_call_performed);

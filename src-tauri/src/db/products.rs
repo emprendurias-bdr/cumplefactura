@@ -31,7 +31,7 @@ pub fn upsert_product(conn: &Connection, product: &Product) -> Result<(), String
             product.sku,
             product.name,
             product.description,
-            format!("{:?}", product.kind),
+            product.kind.as_str(),
             product.unit_price_cents,
             product.tax_rate_basis_points,
             product.withholding_rate_basis_points,
@@ -63,6 +63,7 @@ pub fn list_products(conn: &Connection, company_id: &str) -> Result<Vec<Product>
                 sku: row.get(2)?,
                 name: row.get(3)?,
                 description: row.get(4)?,
+                // Sin CHECK en la tabla: texto ajeno a `as_str` (base tocada a mano) se lee como Service.
                 kind: match kind.as_str() {
                     "Product" => crate::domain::product::ProductKind::Product,
                     _ => crate::domain::product::ProductKind::Service,

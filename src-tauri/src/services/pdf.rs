@@ -162,7 +162,7 @@ fn invoice_sheet(invoice: &InvoicePdfData, env: QrEnvironment) -> Result<Sheet, 
         subtitle.push("Sin valor fiscal hasta su emisión".to_string());
     }
     let mut details = Vec::new();
-    if invoice.status == "Void" {
+    if invoice.status == crate::db::VOID {
         details.push("ANULADA".to_string());
     }
     if let Some(source) = &invoice.rectified_invoice {
@@ -224,12 +224,12 @@ fn commercial_sheet(data: &CommercialDocumentPdfData) -> Result<Sheet, String> {
     let number = doc.display_number.as_deref().unwrap_or("borrador");
     let (heading, heading_size, mut subtitle) = match doc.kind.as_str() {
         // La proforma lo dice en grande en la cabecera; el número va debajo.
-        "proforma" => (
+        crate::db::PROFORMA => (
             "Factura proforma · sin valor fiscal".to_string(),
             18.0,
             vec![number.to_string()],
         ),
-        "quote" => (format!("Presupuesto {number}"), 20.0, Vec::new()),
+        crate::db::QUOTE => (format!("Presupuesto {number}"), 20.0, Vec::new()),
         _ => (format!("Albarán {number}"), 20.0, Vec::new()),
     };
     subtitle.push("Documento sin valor fiscal".to_string());

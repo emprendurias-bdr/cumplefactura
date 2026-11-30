@@ -1,13 +1,12 @@
 //! Factura: draft/issue, líneas, totales, rectificativas y payload fiscal placeholder.
 //!
 //! `notes` (observaciones) y `price_pending` (línea de albarán sin precio) son operativos: nunca
-//! entran en la huella AEAT ni en el XML; la huella técnica de `fiscal_hash` también los ignora.
+//! entran en la huella AEAT ni en el XML.
 
 use super::require;
 use crate::domain::tax::{check_vat_rate, round_div, TerritoryFlag, VatTreatment};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -16,6 +15,17 @@ pub enum InvoiceKind {
     Complete,
     Simplified,
     Rectifying,
+}
+
+impl InvoiceKind {
+    /// Texto guardado en SQLite; igual al nombre serde que lee `stored_enum`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Complete => "Complete",
+            Self::Simplified => "Simplified",
+            Self::Rectifying => "Rectifying",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -27,10 +37,33 @@ pub enum RectificationReasonCode {
     R5,
 }
 
+impl RectificationReasonCode {
+    /// Texto guardado en SQLite; igual al nombre serde que lee `stored_enum`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::R1 => "R1",
+            Self::R2 => "R2",
+            Self::R3 => "R3",
+            Self::R4 => "R4",
+            Self::R5 => "R5",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum RectificationMethod {
     I,
     S,
+}
+
+impl RectificationMethod {
+    /// Texto guardado en SQLite; igual al nombre serde que lee `stored_enum`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::I => "I",
+            Self::S => "S",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +76,20 @@ pub enum InvoiceStatus {
     VoidRejected,
     Void,
     Rectified,
+}
+
+impl InvoiceStatus {
+    /// Texto guardado en SQLite; igual al nombre serde que lee `stored_enum`.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Draft => "Draft",
+            Self::Issued => "Issued",
+            Self::VoidPending => "VoidPending",
+            Self::VoidRejected => "VoidRejected",
+            Self::Void => "Void",
+            Self::Rectified => "Rectified",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,7 +151,7 @@ pub struct InvoiceLine {
     pub withholding_cents: i64,
     #[serde(default)]
     pub price_pending: bool,
-    // Valores por defecto fuera del JSON: la huella técnica de las facturas S1 sin recargo no cambia.
+    // Valores por defecto fuera del JSON: el payload de `invoice_draft_updated` y el JSON IPC no cambian.
     #[serde(default, skip_serializing_if = "VatTreatment::is_s1")]
     pub vat_treatment: VatTreatment,
     #[serde(default, skip_serializing_if = "is_zero_i32")]
@@ -202,7 +249,8 @@ impl Invoice {
         })
     }
 
-    pub fn issue(input: InvoiceIssueInput) -> Result<(Self, String), String> {
+    /// Solo valida y marca como emitida: la huella fiscal la calcula `db::issue_invoice` (`IssuedAlta`).
+    pub fn issue(input: InvoiceIssueInput) -> Result<Self, String> {
         if input.number <= 0 {
             return Err("invoice number must be positive".to_string());
         }
@@ -221,19 +269,7 @@ impl Invoice {
         let mut invoice = Self::draft_on(draft, operation_date)?;
         invoice.status = InvoiceStatus::Issued;
         invoice.issued_at = Some(input.issued_at);
-        let fiscal_hash = invoice.fiscal_hash()?;
-        Ok((invoice, fiscal_hash))
-    }
-
-    pub fn fiscal_hash(&self) -> Result<String, String> {
-        let mut operational_free = self.clone();
-        operational_free.notes.clear();
-        for line in &mut operational_free.lines {
-            line.price_pending = false;
-        }
-        let material = serde_json::to_vec(&operational_free).map_err(|err| err.to_string())?;
-        let digest = Sha256::digest(material);
-        Ok(fiscal_contract::to_hex(&digest))
+        Ok(invoice)
     }
 }
 
@@ -527,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_and_price_pending_stay_out_of_the_technical_hash() {
+    fn issue_keeps_notes_and_clears_price_pending_when_priced() {
         let issue = |notes: &str, pending: Option<bool>| {
             let mut draft = base_draft();
             draft.notes = notes.to_string();
@@ -541,19 +577,12 @@ mod tests {
             })
             .expect("issue")
         };
-        let (plain, _) = issue("", None);
-        let (noted, _) = issue("Pago a 30 días", Some(true));
+        let plain = issue("", None);
+        let noted = issue("Pago a 30 días", Some(true));
         assert_eq!(noted.notes, "Pago a 30 días");
         // Con precio, la marca de pendiente desaparece sola.
         assert!(!noted.lines[0].price_pending);
         assert_eq!(plain.notes, "");
-        let mut a = plain.clone();
-        let mut b = noted.clone();
-        a.id = "same".into();
-        b.id = "same".into();
-        b.lines[0].id = a.lines[0].id.clone();
-        b.created_at = a.created_at.clone();
-        assert_eq!(a.fiscal_hash(), b.fiscal_hash());
 
         let mut zero = base_draft();
         zero.lines[0].unit_price_cents = 0;
@@ -562,26 +591,63 @@ mod tests {
     }
 
     #[test]
-    fn fiscal_hash_changes_when_number_changes() {
-        let first = InvoiceIssueInput {
-            draft: base_draft(),
-            number: 1,
-            issued_at: "2026-05-28T10:00:00Z".to_string(),
-            actor: "test".to_string(),
-            previous_audit_hash: None,
-        };
-        let second = InvoiceIssueInput {
-            draft: base_draft(),
-            number: 2,
-            issued_at: "2026-05-28T10:00:00Z".to_string(),
-            actor: "test".to_string(),
-            previous_audit_hash: None,
-        };
-
-        let (_, first_hash) = Invoice::issue(first).expect("first invoice");
-        let (_, second_hash) = Invoice::issue(second).expect("second invoice");
-
-        assert_ne!(first_hash, second_hash);
+    fn as_str_matches_the_serde_name_read_by_stored_enum() {
+        use crate::domain::customer::CustomerKind as C;
+        use crate::domain::product::ProductKind as P;
+        use TerritoryFlag as T;
+        fn same<V: Serialize>(value: V, text: &str) {
+            assert_eq!(serde_json::to_value(value).expect("serde"), text);
+        }
+        use InvoiceStatus as S;
+        for v in [
+            S::Draft,
+            S::Issued,
+            S::VoidPending,
+            S::VoidRejected,
+            S::Void,
+            S::Rectified,
+        ] {
+            let text = v.as_str();
+            same(v, text);
+        }
+        for v in [
+            InvoiceKind::Complete,
+            InvoiceKind::Simplified,
+            InvoiceKind::Rectifying,
+        ] {
+            let text = v.as_str();
+            same(v, text);
+        }
+        use RectificationReasonCode as R;
+        for v in [R::R1, R::R2, R::R3, R::R4, R::R5] {
+            let text = v.as_str();
+            same(v, text);
+        }
+        for v in [RectificationMethod::I, RectificationMethod::S] {
+            let text = v.as_str();
+            same(v, text);
+        }
+        for v in [C::Business, C::Individual, C::PublicAdministration] {
+            let text = v.as_str();
+            same(v, text);
+        }
+        for v in [P::Service, P::Product] {
+            let text = v.as_str();
+            same(v, text);
+        }
+        let flags = [
+            T::CommonTerritory,
+            T::Sii,
+            T::VeriFactu,
+            T::TicketBaiBizkaia,
+            T::TicketBaiAraba,
+            T::TicketBaiGipuzkoa,
+            T::NavarraHtn,
+        ];
+        for v in flags {
+            let text = v.as_str();
+            same(v, text);
+        }
     }
 
     fn line(cents: i64, quantity: i64) -> InvoiceLineInput {
@@ -718,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn default_line_fields_stay_out_of_the_technical_hash_json() {
+    fn default_line_fields_stay_out_of_the_line_json() {
         let invoice = draft_with(vec![line(10_000, 1)]).expect("draft");
         let json = serde_json::to_string(&invoice.lines[0]).expect("json");
         assert!(!json.contains("vat_treatment"));

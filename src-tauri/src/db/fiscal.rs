@@ -1,12 +1,18 @@
 //! Registros fiscales encadenados, auditoría, exportaciones VERI*FACTU y respuestas de la AEAT.
 
 use super::*;
+use crate::domain::invoice::InvoiceStatus;
 
+/// Estados de factura tal como se guardan; salen de `InvoiceStatus::as_str` para usarlos en `match`.
+pub const DRAFT: &str = InvoiceStatus::Draft.as_str();
+pub const ISSUED: &str = InvoiceStatus::Issued.as_str();
+pub const VOID: &str = InvoiceStatus::Void.as_str();
+pub const RECTIFIED: &str = InvoiceStatus::Rectified.as_str();
 /// Estado de la factura mientras la AEAT no confirma su anulación.
-pub const VOID_PENDING: &str = "VoidPending";
+pub const VOID_PENDING: &str = InvoiceStatus::VoidPending.as_str();
 /// Estado de la factura cuando la AEAT rechaza su anulación (decisión 12.1): sigue
 /// vigente fiscalmente; se puede reintentar la anulación o desistir.
-pub const VOID_REJECTED: &str = "VoidRejected";
+pub const VOID_REJECTED: &str = InvoiceStatus::VoidRejected.as_str();
 /// Código de error de la AEAT cuando el registro de alta a anular no consta allí
 /// (cuadro B «Cuadro Operativa Anulación», ERROR (6) del Diseño de registro VERI*FACTU).
 /// Con este rechazo se propone reenviar con `SinRegistroPrevio=S` (decisión 12.2).
@@ -533,7 +539,7 @@ pub fn record_verifactu_submission(
     )?
     .unwrap_or(false);
     let outcome = match record.response.status.as_str() {
-        "accepted" | "accepted_with_errors" => Some(("Void", "accepted", "invoice_void_accepted")),
+        "accepted" | "accepted_with_errors" => Some((VOID, "accepted", "invoice_void_accepted")),
         "rejected" => Some((VOID_REJECTED, "rejected", "invoice_void_rejected")),
         _ => None,
     };

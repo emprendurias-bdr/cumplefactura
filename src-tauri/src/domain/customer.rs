@@ -13,6 +13,17 @@ pub enum CustomerKind {
     PublicAdministration,
 }
 
+impl CustomerKind {
+    /// Texto guardado en SQLite; igual a su nombre serde.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Business => "Business",
+            Self::Individual => "Individual",
+            Self::PublicAdministration => "PublicAdministration",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomerInput {
     pub id: Option<String>,

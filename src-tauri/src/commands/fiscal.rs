@@ -362,7 +362,7 @@ pub fn verifactu_xml_anulacion_draft_export(
     let conn = state.lock()?;
     let invoice = db::invoice_pdf_data(&conn, &invoice_id)?;
     // Desde «Anulación rechazada» se reintenta con un registro nuevo (decisión 12.1).
-    if invoice.status != "Issued" && invoice.status != db::VOID_REJECTED {
+    if invoice.status != db::ISSUED && invoice.status != db::VOID_REJECTED {
         return Err("anulacion requires invoice status Issued or VoidRejected".to_string());
     }
     if invoice.fiscal_hash.is_none() {

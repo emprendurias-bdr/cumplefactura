@@ -917,7 +917,7 @@ fn rectifying_invoice_marks_source_rectified_and_keeps_link() {
     insert_issued_invoice_from_draft(&mut conn, &source, &source_hash, None, &source_event, None)
         .expect("source issued");
 
-    let (rectifying, _) = Invoice::issue(InvoiceIssueInput {
+    let rectifying = Invoice::issue(InvoiceIssueInput {
         draft: InvoiceDraftInput {
             company_id: company.id.clone(),
             customer_id: customer.id.clone(),

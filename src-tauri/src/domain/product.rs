@@ -14,6 +14,16 @@ pub enum ProductKind {
     Product,
 }
 
+impl ProductKind {
+    /// Texto guardado en SQLite; igual a su nombre serde.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Service => "Service",
+            Self::Product => "Product",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProductInput {
     pub id: Option<String>,

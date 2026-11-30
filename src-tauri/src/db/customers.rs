@@ -24,7 +24,7 @@ pub fn upsert_customer(conn: &Connection, customer: &Customer) -> Result<(), Str
             customer.id,
             customer.display_name,
             customer.tax_id,
-            format!("{:?}", customer.kind),
+            customer.kind.as_str(),
             customer.address,
             customer.postal_code,
             customer.municipality,

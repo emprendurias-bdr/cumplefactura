@@ -16,6 +16,21 @@ pub enum TerritoryFlag {
     NavarraHtn,
 }
 
+impl TerritoryFlag {
+    /// Texto guardado en SQLite; igual al nombre serde que lee `stored_enum`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::CommonTerritory => "CommonTerritory",
+            Self::Sii => "Sii",
+            Self::VeriFactu => "VeriFactu",
+            Self::TicketBaiBizkaia => "TicketBaiBizkaia",
+            Self::TicketBaiAraba => "TicketBaiAraba",
+            Self::TicketBaiGipuzkoa => "TicketBaiGipuzkoa",
+            Self::NavarraHtn => "NavarraHtn",
+        }
+    }
+}
+
 /// Calificación de la operación de una línea: listas L9 (S1, S2, N1, N2) y L10 (E1–E6) del
 /// anexo de la Orden HAC/1177/2024 («Diseño de registro», hoja «Listas»). Por defecto S1: las
 /// facturas normales no cambian. IGIC, IPSI y las claves de régimen especiales no existen aquí.

@@ -188,7 +188,7 @@ fn validate_record_shape(record: &FiscalRecordVerificationRow, issues: &mut Vec<
     } else if record.record_type == "Anulacion" {
         // Una anulación rechazada por la AEAT sigue en la cadena, pero la factura no está anulada.
         if record.record_status != "rejected"
-            && !matches!(record.invoice_status.as_str(), "Void" | "VoidPending")
+            && !matches!(record.invoice_status.as_str(), db::VOID | db::VOID_PENDING)
         {
             push_issue(
                 issues,
@@ -388,7 +388,7 @@ mod tests {
             actor: "tester".to_string(),
             previous_audit_hash: None,
         };
-        Invoice::issue(input).expect("issued invoice").0
+        Invoice::issue(input).expect("issued invoice")
     }
 
     fn insert_issued(

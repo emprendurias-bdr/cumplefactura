@@ -48,8 +48,7 @@ pub fn issue_invoice(
         None => latest_audit_hash(&tx)?,
     };
     let actor = input.actor.clone();
-    // La huella técnica de `Invoice::issue` no se guarda: la fiscal es la de `IssuedAlta` (abajo).
-    let (mut invoice, _technical_hash) = Invoice::issue(input)?;
+    let mut invoice = Invoice::issue(input)?;
     let number = invoice
         .number
         .ok_or_else(|| "issued invoice missing number".to_string())?;
@@ -76,10 +75,10 @@ pub fn issue_invoice(
     let rectification_reason_code = invoice
         .rectification_reason_code
         .as_ref()
-        .map(|value| format!("{:?}", value));
+        .map(|value| value.as_str());
     let invoice_type = verifactu::registro_alta_invoice_type_for_kind(
-        &format!("{:?}", invoice.kind),
-        rectification_reason_code.as_deref(),
+        invoice.kind.as_str(),
+        rectification_reason_code,
     )?;
     let fiscal_hash = verifactu::IssuedAlta {
         issuer_tax_id: &company_tax_id,
@@ -367,7 +366,7 @@ pub fn update_invoice_draft(
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?
     .ok_or_else(|| "not_found".to_string())?;
-    if status != "Draft" {
+    if status != DRAFT {
         return Err("not_draft".to_string());
     }
     if company_id != input.company_id {
@@ -402,16 +401,16 @@ pub fn update_invoice_draft(
             invoice.customer_id,
             invoice.fiscal_year,
             invoice.series,
-            format!("{:?}", invoice.kind),
+            invoice.kind.as_str(),
             invoice.rectifies_invoice_id,
             invoice
                 .rectification_reason_code
                 .as_ref()
-                .map(|value| format!("{:?}", value)),
+                .map(|value| value.as_str()),
             invoice
                 .rectification_method
                 .as_ref()
-                .map(|value| format!("{:?}", value)),
+                .map(|value| value.as_str()),
             invoice.totals.taxable_base_cents,
             invoice.totals.tax_cents,
             invoice.totals.withholding_cents,
@@ -541,7 +540,7 @@ impl InvoiceListFilters {
         if let Some(value) = &status {
             if !matches!(
                 value.as_str(),
-                "Draft" | "Issued" | "VoidPending" | "VoidRejected" | "Void" | "Rectified"
+                DRAFT | ISSUED | VOID_PENDING | VOID_REJECTED | VOID | RECTIFIED
             ) {
                 return Err(format!("unsupported invoice status: {value}"));
             }
@@ -913,7 +912,7 @@ pub struct InvoiceDetail {
     pub void_reason: Option<String>,
 }
 
-/// Enum guardado con `format!("{:?}")` → valor serde (mismo nombre de variante).
+/// Enum guardado con su `as_str` → valor serde (mismo nombre de variante).
 fn stored_enum<T: serde::de::DeserializeOwned>(value: String) -> rusqlite::Result<T> {
     serde_json::from_value(serde_json::Value::String(value)).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
@@ -1024,7 +1023,7 @@ pub(super) fn insert_invoice(
     invoice: &Invoice,
     fiscal_hash: Option<&str>,
 ) -> Result<(), String> {
-    // Los enums se guardan con `{:?}`, que coincide con su nombre serde (lo lee `stored_enum`).
+    // Los enums se guardan con `as_str`, que coincide con su nombre serde (lo lee `stored_enum`).
     tx.execute(
         "INSERT INTO invoices (id, company_id, customer_id, fiscal_year, series, number, kind, status, rectifies_invoice_id, rectification_reason_code, rectification_method, taxable_base_cents, tax_cents, withholding_cents, total_cents, fiscal_hash, created_at, issued_at, notes, num_serie)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
@@ -1035,17 +1034,17 @@ pub(super) fn insert_invoice(
             invoice.fiscal_year,
             invoice.series,
             invoice.number,
-            format!("{:?}", invoice.kind),
-            format!("{:?}", invoice.status),
+            invoice.kind.as_str(),
+            invoice.status.as_str(),
             invoice.rectifies_invoice_id,
             invoice
                 .rectification_reason_code
                 .as_ref()
-                .map(|value| format!("{:?}", value)),
+                .map(|value| value.as_str()),
             invoice
                 .rectification_method
                 .as_ref()
-                .map(|value| format!("{:?}", value)),
+                .map(|value| value.as_str()),
             invoice.totals.taxable_base_cents,
             invoice.totals.tax_cents,
             invoice.totals.withholding_cents,
@@ -1076,7 +1075,7 @@ fn replace_lines_and_flags(tx: &Transaction<'_>, invoice: &Invoice) -> Result<()
     for flag in &invoice.territory_flags {
         tx.execute(
             "INSERT INTO invoice_territory_flags (invoice_id, flag) VALUES (?1, ?2)",
-            params![invoice.id, format!("{:?}", flag)],
+            params![invoice.id, flag.as_str()],
         )
         .map_err(db_error)?;
     }

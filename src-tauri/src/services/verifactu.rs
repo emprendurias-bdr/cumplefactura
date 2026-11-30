@@ -249,18 +249,7 @@ pub fn build_verifactu_xml_draft(
     let fiscal_hash = calculate_invoice_registro_alta_hash(invoice, previous)?;
     let mut xml = String::new();
 
-    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str(&format!(
-        "<sfLR:RegFactuSistemaFacturacion xmlns:sfLR=\"{}\" xmlns:sf=\"{}\" xmlns:ds=\"{}\">\n",
-        NS_SF_LR, NS_SF, NS_DS
-    ));
-    xml.push_str("  <sfLR:Cabecera>\n");
-    xml.push_str("    <sf:ObligadoEmision>\n");
-    push_text(&mut xml, 6, "sf:NombreRazon", &invoice.company_legal_name);
-    push_text(&mut xml, 6, "sf:NIF", &invoice.company_tax_id);
-    xml.push_str("    </sf:ObligadoEmision>\n");
-    xml.push_str("  </sfLR:Cabecera>\n");
-    xml.push_str("  <sfLR:RegistroFactura>\n");
+    push_cabecera(&mut xml, invoice);
     xml.push_str("    <sf:RegistroAlta>\n");
     push_text(&mut xml, 6, "sf:IDVersion", "1.0");
     xml.push_str("      <sf:IDFactura>\n");
@@ -286,31 +275,14 @@ pub fn build_verifactu_xml_draft(
     push_tax_breakdown(&mut xml, invoice)?;
     push_text(&mut xml, 6, "sf:CuotaTotal", &money(invoice.tax_cents));
     push_text(&mut xml, 6, "sf:ImporteTotal", &money(invoice.total_cents));
-    xml.push_str("      <sf:Encadenamiento>\n");
-    if let Some(previous) = previous {
-        let previous_date = aeat_date(&previous.issued_at)?;
-        xml.push_str("        <sf:RegistroAnterior>\n");
-        push_text(&mut xml, 10, "sf:IDEmisorFactura", &previous.company_tax_id);
-        push_text(&mut xml, 10, "sf:NumSerieFactura", &previous.num_serie);
-        push_text(&mut xml, 10, "sf:FechaExpedicionFactura", &previous_date);
-        push_text(
-            &mut xml,
-            10,
-            "sf:Huella",
-            &previous.fiscal_hash.to_uppercase(),
-        );
-        xml.push_str("        </sf:RegistroAnterior>\n");
-    } else {
-        push_text(&mut xml, 8, "sf:PrimerRegistro", "S");
-    }
-    xml.push_str("      </sf:Encadenamiento>\n");
-    push_system_info(&mut xml, invoice);
-    push_text(&mut xml, 6, "sf:FechaHoraHusoGenRegistro", generated_at);
-    push_text(&mut xml, 6, "sf:TipoHuella", "01");
-    push_text(&mut xml, 6, "sf:Huella", &fiscal_hash);
-    xml.push_str("    </sf:RegistroAlta>\n");
-    xml.push_str("  </sfLR:RegistroFactura>\n");
-    xml.push_str("</sfLR:RegFactuSistemaFacturacion>\n");
+    push_encadenamiento(&mut xml, previous)?;
+    push_close(
+        &mut xml,
+        invoice,
+        generated_at,
+        &fiscal_hash,
+        "sf:RegistroAlta",
+    );
 
     Ok(xml)
 }
@@ -342,24 +314,13 @@ pub fn build_verifactu_anulacion_xml_draft(
         .as_deref()
         .ok_or_else(|| "VERI*FACTU anulacion XML requires issued_at".to_string())?;
     let expedition_date = aeat_date(issued_at)?;
-    let previous_date = aeat_date(&previous.issued_at)?;
-    let previous_invoice_number = previous.num_serie.as_str();
+    // Valida la fecha del registro previo antes de la huella: mismo orden de errores que antes.
+    aeat_date(&previous.issued_at)?;
     let cancellation_hash =
         calculate_invoice_registro_anulacion_hash(invoice, &previous.fiscal_hash, generated_at)?;
     let mut xml = String::new();
 
-    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str(&format!(
-        "<sfLR:RegFactuSistemaFacturacion xmlns:sfLR=\"{}\" xmlns:sf=\"{}\" xmlns:ds=\"{}\">\n",
-        NS_SF_LR, NS_SF, NS_DS
-    ));
-    xml.push_str("  <sfLR:Cabecera>\n");
-    xml.push_str("    <sf:ObligadoEmision>\n");
-    push_text(&mut xml, 6, "sf:NombreRazon", &invoice.company_legal_name);
-    push_text(&mut xml, 6, "sf:NIF", &invoice.company_tax_id);
-    xml.push_str("    </sf:ObligadoEmision>\n");
-    xml.push_str("  </sfLR:Cabecera>\n");
-    xml.push_str("  <sfLR:RegistroFactura>\n");
+    push_cabecera(&mut xml, invoice);
     xml.push_str("    <sf:RegistroAnulacion>\n");
     push_text(&mut xml, 6, "sf:IDVersion", "1.0");
     xml.push_str("      <sf:IDFactura>\n");
@@ -383,26 +344,14 @@ pub fn build_verifactu_anulacion_xml_draft(
     if flags.rechazo_previo {
         push_text(&mut xml, 6, "sf:RechazoPrevio", "S");
     }
-    xml.push_str("      <sf:Encadenamiento>\n");
-    xml.push_str("        <sf:RegistroAnterior>\n");
-    push_text(&mut xml, 10, "sf:IDEmisorFactura", &previous.company_tax_id);
-    push_text(&mut xml, 10, "sf:NumSerieFactura", previous_invoice_number);
-    push_text(&mut xml, 10, "sf:FechaExpedicionFactura", &previous_date);
-    push_text(
+    push_encadenamiento(&mut xml, Some(previous))?;
+    push_close(
         &mut xml,
-        10,
-        "sf:Huella",
-        &previous.fiscal_hash.to_uppercase(),
+        invoice,
+        generated_at,
+        &cancellation_hash,
+        "sf:RegistroAnulacion",
     );
-    xml.push_str("        </sf:RegistroAnterior>\n");
-    xml.push_str("      </sf:Encadenamiento>\n");
-    push_system_info(&mut xml, invoice);
-    push_text(&mut xml, 6, "sf:FechaHoraHusoGenRegistro", generated_at);
-    push_text(&mut xml, 6, "sf:TipoHuella", "01");
-    push_text(&mut xml, 6, "sf:Huella", &cancellation_hash);
-    xml.push_str("    </sf:RegistroAnulacion>\n");
-    xml.push_str("  </sfLR:RegistroFactura>\n");
-    xml.push_str("</sfLR:RegFactuSistemaFacturacion>\n");
 
     Ok(xml)
 }
@@ -558,6 +507,62 @@ fn aeat_hash(fields: &[(&str, &str)]) -> String {
     fiscal_contract::sha256_hex(material.as_bytes()).to_uppercase()
 }
 
+/// Declaración XML, raíz y Cabecera; deja abierto `RegistroFactura` (el XSD pone Cabecera antes que los registros).
+fn push_cabecera(xml: &mut String, invoice: &InvoicePdfData) {
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str(&format!(
+        "<sfLR:RegFactuSistemaFacturacion xmlns:sfLR=\"{}\" xmlns:sf=\"{}\" xmlns:ds=\"{}\">\n",
+        NS_SF_LR, NS_SF, NS_DS
+    ));
+    xml.push_str("  <sfLR:Cabecera>\n");
+    xml.push_str("    <sf:ObligadoEmision>\n");
+    push_text(xml, 6, "sf:NombreRazon", &invoice.company_legal_name);
+    push_text(xml, 6, "sf:NIF", &invoice.company_tax_id);
+    xml.push_str("    </sf:ObligadoEmision>\n");
+    xml.push_str("  </sfLR:Cabecera>\n");
+    xml.push_str("  <sfLR:RegistroFactura>\n");
+}
+
+/// Bloque Encadenamiento: `RegistroAnterior` si hay registro previo; si no, `PrimerRegistro=S`.
+fn push_encadenamiento(
+    xml: &mut String,
+    previous: Option<&PreviousInvoiceLink>,
+) -> Result<(), String> {
+    xml.push_str("      <sf:Encadenamiento>\n");
+    if let Some(previous) = previous {
+        let previous_date = aeat_date(&previous.issued_at)?;
+        xml.push_str("        <sf:RegistroAnterior>\n");
+        push_text(xml, 10, "sf:IDEmisorFactura", &previous.company_tax_id);
+        push_text(xml, 10, "sf:NumSerieFactura", &previous.num_serie);
+        push_text(xml, 10, "sf:FechaExpedicionFactura", &previous_date);
+        // Mayúsculas: debe coincidir con la `Huella` ya enviada, que `aeat_hash` emite así.
+        push_text(xml, 10, "sf:Huella", &previous.fiscal_hash.to_uppercase());
+        xml.push_str("        </sf:RegistroAnterior>\n");
+    } else {
+        push_text(xml, 8, "sf:PrimerRegistro", "S");
+    }
+    xml.push_str("      </sf:Encadenamiento>\n");
+    Ok(())
+}
+
+/// Tramo final del registro en el orden del XSD (SistemaInformatico, FechaHoraHusoGenRegistro,
+/// TipoHuella, Huella) y cierre de `record_tag`, `RegistroFactura` y la raíz.
+fn push_close(
+    xml: &mut String,
+    invoice: &InvoicePdfData,
+    generated_at: &str,
+    hash: &str,
+    record_tag: &str,
+) {
+    push_system_info(xml, invoice);
+    push_text(xml, 6, "sf:FechaHoraHusoGenRegistro", generated_at);
+    push_text(xml, 6, "sf:TipoHuella", "01");
+    push_text(xml, 6, "sf:Huella", hash);
+    xml.push_str(&format!("    </{record_tag}>\n"));
+    xml.push_str("  </sfLR:RegistroFactura>\n");
+    xml.push_str("</sfLR:RegFactuSistemaFacturacion>\n");
+}
+
 /// Bloque Desglose del XML Alta: un `DetalleDesglose` por calificación, tipo y recargo, con
 /// las sumas guardadas en las líneas (las facturas ya emitidas dan el mismo XML).
 ///
@@ -597,7 +602,7 @@ fn push_tax_breakdown(xml: &mut String, invoice: &InvoicePdfData) -> Result<(), 
         }
         let charges_vat = matches!(treatment, VatTreatment::S1 | VatTreatment::S2);
         if charges_vat {
-            push_text(xml, 10, "sf:TipoImpositivo", &rate_value(rate));
+            push_text(xml, 10, "sf:TipoImpositivo", &money(rate));
         }
         push_text(xml, 10, "sf:BaseImponibleOimporteNoSujeto", &money(base));
         if charges_vat {
@@ -608,7 +613,7 @@ fn push_tax_breakdown(xml: &mut String, invoice: &InvoicePdfData) -> Result<(), 
                 xml,
                 10,
                 "sf:TipoRecargoEquivalencia",
-                &rate_value(surcharge_rate),
+                &money(surcharge_rate),
             );
             push_text(xml, 10, "sf:CuotaRecargoEquivalencia", &money(surcharge));
         }
@@ -813,17 +818,10 @@ pub fn check_generated_at_after(previous: Option<&str>, generated_at: &str) -> R
     Ok(())
 }
 
-/// Importe AEAT con 2 decimales desde céntimos.
+/// Dos decimales desde centésimas: importes en céntimos y tipos en puntos básicos (2100 → 21.00).
 pub(crate) fn money(cents: i64) -> String {
     let sign = if cents < 0 { "-" } else { "" };
     let abs = cents.abs();
-    format!("{}{}.{:02}", sign, abs / 100, abs % 100)
-}
-
-/// Tipo impositivo desde basis points (p.ej. 2100 → 21.00).
-fn rate_value(basis_points: i64) -> String {
-    let sign = if basis_points < 0 { "-" } else { "" };
-    let abs = basis_points.abs();
     format!("{}{}.{:02}", sign, abs / 100, abs % 100)
 }
 

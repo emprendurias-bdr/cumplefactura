@@ -128,9 +128,9 @@ pub fn libro_expedidas_csv(
         // S1: con la anulación rechazada la factura sigue vigente (EMITIDA); con la anulación
         // pendiente de la AEAT sigue sumando hasta que se acepte, marcada aparte.
         let estado = match invoice.status.as_str() {
-            "Void" => "ANULADA",
-            "Rectified" => "RECTIFICADA",
-            "VoidPending" => "ANULACION_PENDIENTE",
+            crate::db::VOID => "ANULADA",
+            crate::db::RECTIFIED => "RECTIFICADA",
+            crate::db::VOID_PENDING => "ANULACION_PENDIENTE",
             _ => "EMITIDA",
         };
         // Anulada (solo con `include_void`): una fila a cero; no suma ni resta nada al periodo.

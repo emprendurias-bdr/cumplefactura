@@ -28,6 +28,11 @@ use crate::domain::invoice::{
 use chrono::{Datelike, Local, Utc};
 use serde_json::json;
 
+/// Tipos de documento comercial tal como se guardan en `commercial_documents.kind` (texto, no enum).
+pub(crate) const QUOTE: &str = "quote";
+pub(crate) const PROFORMA: &str = "proforma";
+pub(crate) const DELIVERY_NOTE: &str = "delivery_note";
+
 /// Mismos campos que `InvoiceLineInput` (la conversión los copia tal cual) + `position`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommercialDocumentLine {
@@ -248,11 +253,12 @@ pub fn delete_commercial_draft(conn: &mut Connection, id: &str) -> Result<(), St
         params![id],
     )
     .map_err(db_error)?;
-    audit(
+    audit_change(
         &tx,
+        "commercial_document",
         id,
         "commercial_document_deleted",
-        json!({ "kind": doc.header.kind }),
+        &json!({ "kind": doc.header.kind }),
     )?;
     tx.commit().map_err(db_error)
 }
@@ -266,7 +272,7 @@ pub fn send_commercial_document(
     if doc.header.status != "draft" {
         return Err("not_draft".to_string());
     }
-    let target = if doc.header.kind == "delivery_note" {
+    let target = if doc.header.kind == DELIVERY_NOTE {
         "delivered"
     } else {
         "sent"
@@ -323,11 +329,12 @@ pub fn set_commercial_status(
         ],
     )
     .map_err(db_error)?;
-    audit(
+    audit_change(
         &tx,
+        "commercial_document",
         id,
         &format!("commercial_document_{to}"),
-        json!({ "from": from, "to": to, "number": number, "reason": void_reason }),
+        &json!({ "from": from, "to": to, "number": number, "reason": void_reason }),
     )?;
     tx.commit().map_err(db_error)?;
     get_commercial_document(conn, id)
@@ -343,8 +350,7 @@ pub fn derive_commercial_document(
     let status = source.header.status.as_str();
     let allowed = matches!(
         (source.header.kind.as_str(), status, target_kind),
-        ("quote", "accepted", "proforma" | "delivery_note")
-            | ("proforma", "sent" | "paid", "delivery_note")
+        (QUOTE, "accepted", PROFORMA | DELIVERY_NOTE) | (PROFORMA, "sent" | "paid", DELIVERY_NOTE)
     );
     if !allowed {
         return Err(format!("transition_not_allowed:{status}→{target_kind}"));
@@ -385,14 +391,14 @@ pub fn commercial_documents_to_invoice_draft(
     let first = &docs[0].header;
     let mut lines = Vec::new();
     let mut notes = Vec::new();
-    if docs.len() == 1 && first.kind != "delivery_note" {
+    if docs.len() == 1 && first.kind != DELIVERY_NOTE {
         if !transition_allowed(&first.kind, &first.status, "converted") {
             return Err(format!("transition_not_allowed:{}→converted", first.status));
         }
         lines.extend(docs[0].lines.iter().map(|line| line.line.clone()));
         notes.push(first.notes.trim().to_string());
     } else {
-        if docs.iter().any(|doc| doc.header.kind != "delivery_note") {
+        if docs.iter().any(|doc| doc.header.kind != DELIVERY_NOTE) {
             return Err("validation_error:ids".to_string());
         }
         let month = |doc: &CommercialDocument| operation_date(&doc.header)[..7].to_string();
@@ -485,7 +491,7 @@ pub fn commercial_documents_to_invoice_draft(
     let now = Utc::now().to_rfc3339();
     for doc in &docs {
         // Los albaranes siguen `delivered` (reservados) hasta que se emita la factura.
-        let status = if doc.header.kind == "delivery_note" {
+        let status = if doc.header.kind == DELIVERY_NOTE {
             "delivered"
         } else {
             "converted"
@@ -495,11 +501,12 @@ pub fn commercial_documents_to_invoice_draft(
             params![doc.header.id, status, invoice.id, now],
         )
         .map_err(db_error)?;
-        audit(
+        audit_change(
             &tx,
+            "commercial_document",
             &doc.header.id,
             "commercial_document_converted",
-            json!({ "invoice_id": invoice.id, "status": status }),
+            &json!({ "invoice_id": invoice.id, "status": status }),
         )?;
         // D6: el anticipo de la proforma pasa al borrador (y al emitir, a la factura).
         tx.execute(
@@ -560,12 +567,13 @@ pub(crate) fn link_commercial_documents_to_issued(
             params![id, invoice_id, now],
         )
         .map_err(db_error)?;
-        if kind == "delivery_note" {
-            audit(
+        if kind == DELIVERY_NOTE {
+            audit_change(
                 tx,
+                "commercial_document",
                 &id,
                 "commercial_document_invoiced",
-                json!({ "from": "delivered", "to": "invoiced", "invoice_id": invoice_id }),
+                &json!({ "from": "delivered", "to": "invoiced", "invoice_id": invoice_id }),
             )?;
         }
     }
@@ -601,7 +609,7 @@ pub fn list_commercial_series(
     company_id: &str,
 ) -> Result<Vec<CommercialSeriesConfig>, String> {
     require_company(conn, company_id)?;
-    ["quote", "proforma", "delivery_note"]
+    [QUOTE, PROFORMA, DELIVERY_NOTE]
         .into_iter()
         .map(|kind| series_config(conn, company_id, kind))
         .collect()
@@ -641,11 +649,12 @@ pub fn configure_commercial_series(
         ],
     )
     .map_err(db_error)?;
-    audit(
+    audit_change(
         &tx,
+        "commercial_document",
         &input.company_id,
         "commercial_series_configured",
-        json!({ "kind": input.kind, "series_code": series_code, "padding": padding }),
+        &json!({ "kind": input.kind, "series_code": series_code, "padding": padding }),
     )?;
     let saved = series_config(&tx, &input.company_id, &input.kind)?;
     tx.commit().map_err(db_error)?;
@@ -701,7 +710,7 @@ fn save_draft_tx(
     let issue_date = parse_iso_date(&input.issue_date, "issue_date")?;
     let valid_until = clean_optional(input.valid_until);
     let delivery_date = clean_optional(input.delivery_date);
-    let is_note = input.kind == "delivery_note";
+    let is_note = input.kind == DELIVERY_NOTE;
     if is_note && valid_until.is_some() {
         return Err("validation_error:valid_until".to_string());
     }
@@ -797,11 +806,12 @@ fn save_draft_tx(
                 ],
             )
             .map_err(db_error)?;
-            audit(
+            audit_change(
                 tx,
+                "commercial_document",
                 &id,
                 "commercial_document_created",
-                json!({ "kind": input.kind, "source_document_id": source_document_id, "total_cents": totals.total_cents }),
+                &json!({ "kind": input.kind, "source_document_id": source_document_id, "total_cents": totals.total_cents }),
             )?;
             id
         }
@@ -833,20 +843,20 @@ fn save_draft_tx(
 fn transition_allowed(kind: &str, from: &str, to: &str) -> bool {
     matches!(
         (kind, from, to),
-        ("quote", "draft", "sent")
+        (QUOTE, "draft", "sent")
             | (
-                "quote",
+                QUOTE,
                 "sent",
                 "accepted" | "rejected" | "expired" | "superseded"
             )
-            | ("quote", "accepted", "converted")
-            | ("quote", "sent" | "accepted", "void")
-            | ("proforma", "draft", "sent")
-            | ("proforma", "sent", "paid" | "converted" | "superseded")
-            | ("proforma", "paid", "converted")
-            | ("proforma", "sent" | "paid", "void")
-            | ("delivery_note", "draft", "delivered")
-            | ("delivery_note", "delivered", "invoiced" | "void")
+            | (QUOTE, "accepted", "converted")
+            | (QUOTE, "sent" | "accepted", "void")
+            | (PROFORMA, "draft", "sent")
+            | (PROFORMA, "sent", "paid" | "converted" | "superseded")
+            | (PROFORMA, "paid", "converted")
+            | (PROFORMA, "sent" | "paid", "void")
+            | (DELIVERY_NOTE, "draft", "delivered")
+            | (DELIVERY_NOTE, "delivered", "invoiced" | "void")
     )
 }
 
@@ -876,21 +886,6 @@ fn reserve_commercial_number(
     )
     .map_err(db_error)?;
     Ok(next)
-}
-
-fn audit(
-    conn: &Connection,
-    id: &str,
-    action: &str,
-    payload: serde_json::Value,
-) -> Result<(), String> {
-    operational_audit(
-        conn,
-        "commercial_document",
-        id,
-        action,
-        &payload.to_string(),
-    )
 }
 
 fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CommercialDocumentSummary> {
@@ -961,7 +956,7 @@ fn default_invoice_series(
 }
 
 fn validate_kind(kind: &str) -> Result<(), String> {
-    if matches!(kind, "quote" | "proforma" | "delivery_note") {
+    if matches!(kind, QUOTE | PROFORMA | DELIVERY_NOTE) {
         Ok(())
     } else {
         Err("validation_error:kind".to_string())
@@ -970,8 +965,8 @@ fn validate_kind(kind: &str) -> Result<(), String> {
 
 fn default_series(kind: &str) -> &'static str {
     match kind {
-        "quote" => "P",
-        "proforma" => "PF",
+        QUOTE => "P",
+        PROFORMA => "PF",
         _ => "AL",
     }
 }
@@ -1339,7 +1334,8 @@ mod tests {
             "mixed_customers"
         );
         check_commercial_links_for_issue(&f.conn, &draft.id, &me).expect("same customer");
-        let (issued, fiscal_hash) = Invoice::issue(InvoiceIssueInput {
+        let fiscal_hash = "a".repeat(64);
+        let issued = Invoice::issue(InvoiceIssueInput {
             draft: InvoiceDraftInput {
                 company_id: draft.company_id.clone(),
                 customer_id: draft.customer_id.clone(),
@@ -1635,7 +1631,8 @@ mod tests {
         .expect("draft");
         set_invoice_due_date(&mut f.conn, &draft.id, Some("2026-12-03")).expect("due");
         let lines = quote.lines.iter().map(|item| item.line.clone()).collect();
-        let (issued, fiscal_hash) = Invoice::issue(InvoiceIssueInput {
+        let fiscal_hash = "a".repeat(64);
+        let issued = Invoice::issue(InvoiceIssueInput {
             draft: InvoiceDraftInput {
                 company_id: draft.company_id.clone(),
                 customer_id: draft.customer_id.clone(),
@@ -1751,7 +1748,9 @@ mod tests {
             notes: draft.notes.clone(),
         };
         check_price_pending_for_issue(&f.conn, Some(draft_id), &input)?;
-        let (issued, fiscal_hash) = Invoice::issue(InvoiceIssueInput {
+        // Huella de relleno distinta por número: `fiscal_records.fiscal_hash` es única.
+        let fiscal_hash = format!("{number:064}");
+        let issued = Invoice::issue(InvoiceIssueInput {
             draft: input,
             number,
             issued_at: "2026-11-30T10:00:00Z".to_string(),

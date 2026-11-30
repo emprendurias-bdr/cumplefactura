@@ -204,16 +204,6 @@ fn template_total_cents(item: &RecurringInvoice) -> Result<i64, String> {
     Invoice::draft(draft_input(item, 2026, Vec::new())).map(|draft| draft.totals.total_cents)
 }
 
-fn audit_tx(
-    conn: &Connection,
-    entity_type: &str,
-    entity_id: &str,
-    action: &str,
-    payload: &str,
-) -> Result<(), String> {
-    operational_audit(conn, entity_type, entity_id, action, payload)
-}
-
 fn template_json(item: &RecurringInvoice) -> Result<String, String> {
     serde_json::to_string(&item.template).map_err(|err| format!("template json error: {err}"))
 }
@@ -356,7 +346,7 @@ pub fn save_recurring(
     };
     let saved = get_recurring(&tx, &item.id)?;
     let payload = serde_json::to_string(&saved).map_err(|err| err.to_string())?;
-    audit_tx(&tx, "recurring_invoice", &saved.id, action, &payload)?;
+    operational_audit(&tx, "recurring_invoice", &saved.id, action, &payload)?;
     tx.commit().map_err(db_error)?;
     Ok(saved)
 }
@@ -389,7 +379,7 @@ pub fn set_recurring_active(
     } else {
         "recurring_paused"
     };
-    audit_tx(&tx, "recurring_invoice", id, action, id)?;
+    operational_audit(&tx, "recurring_invoice", id, action, id)?;
     let saved = get_recurring(&tx, id)?;
     tx.commit().map_err(db_error)?;
     Ok(saved)
@@ -408,7 +398,7 @@ pub fn delete_recurring(conn: &mut Connection, id: &str) -> Result<(), String> {
     if changed == 0 {
         return Err("not_found".to_string());
     }
-    audit_tx(&tx, "recurring_invoice", id, "recurring_deleted", id)?;
+    operational_audit(&tx, "recurring_invoice", id, "recurring_deleted", id)?;
     tx.commit().map_err(db_error)
 }
 
@@ -456,7 +446,7 @@ pub fn generate_due_recurring(
                 )
                 .map_err(db_error)?;
                 let payload = format!("{}|{}|{}", item.id, key, invoice.id);
-                audit_tx(
+                operational_audit(
                     &tx,
                     "invoice",
                     &invoice.id,
@@ -686,7 +676,8 @@ mod tests {
 
         // Al emitir, el periodo pasa a la factura emitida y el origen se sigue viendo.
         let item = list_recurring(&conn, None).expect("list").remove(0);
-        let (issued, hash) = Invoice::issue(crate::domain::invoice::InvoiceIssueInput {
+        let hash = "a".repeat(64);
+        let issued = Invoice::issue(crate::domain::invoice::InvoiceIssueInput {
             draft: draft_input(&item, 2026, Vec::new()),
             number: 1,
             issued_at: "2026-11-05T10:00:00Z".to_string(),

@@ -70,7 +70,7 @@ Guía para la sesión que implemente el rediseño. Diseño: `docs/UX_UI.md`. Maq
 ## Prompt sugerido para la sesión de implementación
 
 ```
-Trabaja en emprendurias-bdr/cumplefactura. Lee docs/UX_UI.md y docs/IMPLEMENTACION_UX_UI.md.
+Trabaja en emprendurias-bdr/cumplefactura. Lee docs/UX_UI.md y docs/archivo/IMPLEMENTACION_UX_UI.md.
 Implementa la fase <N> en una rama nueva desde main y abre un PR al terminar.
 No cambies numeración, encadenado ni XML sin pasar npm run validate:regulatory.
 Usa las maquetas de docs/mockups como referencia visual y cierra con build, validate:ui-contract y revisión en tauri:dev (claro/oscuro).

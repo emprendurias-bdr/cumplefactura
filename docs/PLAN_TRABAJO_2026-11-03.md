@@ -4,7 +4,7 @@ Fecha: 2026-11-03. Autor: Fable 5.1 (sesión «Plan de trabajo optimizado»). De
 
 **Actualización 2026-11-03 (respuestas de Ricardo).** PR #7 fusionado en `main` (ADR-001 aceptada). Interfaz alineada con `design.md` desde el primer PR (ADR-003). Contraseña del certificado: la elige el cliente, con la opción recomendada por defecto (ADR-002). Documentos y Recurrentes especificados para Bilel y David en `docs/ESPEC_DOCUMENTOS_Y_RECURRENTES.md`. Primero lo fiscal, siempre (F3 antes que F4). Evidencia: solo la última ejecución del gate (§3, opción A). `Stepper` de 5 pasos, cambiado en `design.md` (ADR-003).
 
-Fuentes: sesiones «Arrancar servidor frontend local» (3-nov), «Vilel branch merge review» (30-oct → 2-nov, PR #7) y «Repo UX/UI analysis» (30-oct, `docs/ANALISIS_REPO_UX_UI_2026-10-30.md` + `docs/PLAN_UX_UI_2026-10-30.md` + `docs/PROMPT_SESION_SUITE_BDR.md`), más verificación directa del repo en esta sesión.
+Fuentes: sesiones «Arrancar servidor frontend local» (3-nov), «Vilel branch merge review» (30-oct → 2-nov, PR #7) y «Repo UX/UI analysis» (30-oct, `docs/archivo/ANALISIS_REPO_UX_UI_2026-10-30.md` + `docs/archivo/PLAN_UX_UI_2026-10-30.md` + `docs/archivo/PROMPT_SESION_SUITE_BDR.md`), más verificación directa del repo en esta sesión.
 
 ---
 
@@ -155,7 +155,7 @@ No se promete comercialmente «envía a la AEAT» hasta F1.4.
 
 ### F2 — Interfaz BDR sobre PR #7 (6 PR, ~7 días, Opus; en paralelo con F1)
 
-Sigue el orden y los criterios de `docs/PLAN_UX_UI_2026-10-30.md` (tokens → shell → componentes → pantallas) con estos cambios: base `main` tras F0; nada de `@bdr/ui` ni `lucide-react`; destino `src/sections/*` y `src/useCumpleFactura.ts` de PR #7 en vez de `features/` y `useWorkspace.ts`; los 30 comandos del contrato no cambian.
+Sigue el orden y los criterios de `docs/archivo/PLAN_UX_UI_2026-10-30.md` (tokens → shell → componentes → pantallas) con estos cambios: base `main` tras F0; nada de `@bdr/ui` ni `lucide-react`; destino `src/sections/*` y `src/useCumpleFactura.ts` de PR #7 en vez de `features/` y `useWorkspace.ts`; los 30 comandos del contrato no cambian.
 
 | PR | Contenido | Se rescata de fase-2 (copiar, sin dependencias) | Días |
 |---|---|---|---|

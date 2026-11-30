@@ -1,6 +1,6 @@
 # Prompt para la sesión «Suite BDR: funcionalidades, datos y UX/UI por app»
 
-Copiar desde la línea siguiente hasta el final. Adjuntar a la sesión: `design.md` v1.1, `docs/ANALISIS_REPO_UX_UI_2026-10-30.md` y `docs/PLAN_UX_UI_2026-10-30.md` de CumpleFactura, y los repos (o su acceso) de cada app.
+Copiar desde la línea siguiente hasta el final. Adjuntar a la sesión: `design.md` v1.1, `docs/archivo/ANALISIS_REPO_UX_UI_2026-10-30.md` y `docs/archivo/PLAN_UX_UI_2026-10-30.md` de CumpleFactura, y los repos (o su acceso) de cada app.
 
 ---
 

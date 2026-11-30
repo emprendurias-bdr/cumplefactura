@@ -12,9 +12,16 @@ $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 $previous = $env:CUMPLEFACTURA_WRITE_CORE_E2E_EVIDENCE
 $env:CUMPLEFACTURA_WRITE_CORE_E2E_EVIDENCE = "1"
 
+$Json = Join-Path $EvidenceDir "latest-core-e2e.json"
+$Xml = Join-Path $EvidenceDir "latest-core-e2e-verifactu.xml"
+$Pdf = Join-Path $EvidenceDir "latest-core-e2e-invoice.pdf"
+# Sin borrarla antes, un filtro que no casa (0 tests) pasaría con la evidencia versionada.
+Remove-Item -LiteralPath $Json, $Xml, $Pdf -Force -ErrorAction SilentlyContinue
+
 Push-Location (Join-Path $Root "src-tauri")
 try {
     cargo test real_sqlite_verifactu_core_workflow_generates_evidence -- --nocapture
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 finally {
     if ($null -eq $previous) {
@@ -24,10 +31,6 @@ finally {
     }
     Pop-Location
 }
-
-$Json = Join-Path $EvidenceDir "latest-core-e2e.json"
-$Xml = Join-Path $EvidenceDir "latest-core-e2e-verifactu.xml"
-$Pdf = Join-Path $EvidenceDir "latest-core-e2e-invoice.pdf"
 
 foreach ($Path in @($Json, $Xml, $Pdf)) {
     if (-not (Test-Path $Path)) {

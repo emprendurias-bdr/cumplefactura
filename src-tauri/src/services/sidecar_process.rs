@@ -72,9 +72,9 @@ impl LaunchConfig {
                 binary_file_name()
             )
         })?;
-        let vault_dir = match std::env::var(VAULT_DIR_ENV) {
-            Ok(dir) if !dir.trim().is_empty() => PathBuf::from(dir),
-            _ => crate::db::app_data_dir(app)?.join("certs"),
+        let vault_dir = match crate::db::data_dir_override(std::env::var(VAULT_DIR_ENV).ok()) {
+            Some(dir) => dir,
+            None => crate::db::app_data_dir(app)?.join("certs"),
         };
         std::fs::create_dir_all(&vault_dir)
             .map_err(|err| format!("cannot create certificate vault dir: {err}"))?;

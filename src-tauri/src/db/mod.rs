@@ -192,7 +192,7 @@ pub fn app_data_dir<R: tauri::Runtime, M: Manager<R>>(app: &M) -> Result<PathBuf
     }
 }
 
-fn data_dir_override(value: Option<String>) -> Option<PathBuf> {
+pub(crate) fn data_dir_override(value: Option<String>) -> Option<PathBuf> {
     value
         .filter(|dir| !dir.trim().is_empty())
         .map(PathBuf::from)

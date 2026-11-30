@@ -8,9 +8,9 @@
 //! 4. verifica la cadena fiscal;
 //! 5. si algo de 3–4 falla, vuelve a poner la copia previa (`rolled_back`).
 //!
-//! Qué no hace nunca: borrar la copia previa ni tocar el fichero de origen. Tampoco
-//! deja la app sin base: si ni siquiera se puede volver atrás, el error dice dónde
-//! está la copia previa.
+//! Qué no hace nunca: borrar la copia previa ni tocar el fichero de origen. Si ni
+//! siquiera se puede volver atrás, la conexión queda en una base vacía (todo comando
+//! falla) y el error dice dónde está la copia previa para restaurarla a mano.
 //!
 //! Por qué cerrar y reabrir: en Windows no se puede sustituir un fichero abierto, y
 //! la conexión de `AppState` es la única; el mutex del llamante impide que otro
@@ -178,6 +178,7 @@ fn copy_missing_files(from: &Path, to: &Path) -> Result<usize, String> {
 
 /// Cierra `conn`, copia `from` sobre `db_path` y deja `conn` abierta sobre el resultado.
 fn replace_and_reopen(conn: &mut Connection, db_path: &Path, from: &Path) -> Result<(), String> {
+    // Si falla también la vuelta atrás, la app queda en esta base sin tablas (todo comando falla) y en disco puede quedar la copia rechazada: restaurar a mano la copia previa.
     let placeholder = Connection::open_in_memory().map_err(db_error)?;
     let old = std::mem::replace(conn, placeholder);
     if let Err((old, err)) = old.close() {
@@ -304,6 +305,33 @@ mod tests {
             .unwrap();
         assert_eq!(name, "Actual SL");
         drop(live);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_restore_and_rollback_leave_no_usable_database() {
+        let dir = temp_dir("doble-fallo");
+        let live_path = dir.join("live.sqlite3");
+        let mut live = open_database(&live_path).unwrap();
+        add_company(&live, "Actual SL");
+        let backup = dir.join("copia.sqlite3");
+        backup_database(&live, backup.to_str().unwrap()).unwrap();
+        // Fichero de la base de solo lectura: fallan la sustitución y la vuelta atrás.
+        let mut perms = fs::metadata(&live_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&live_path, perms.clone()).unwrap();
+
+        let err = restore_database(&mut live, &backup).unwrap_err();
+        assert!(err.starts_with("restore_rollback_failed"), "{err}");
+        assert!(live
+            .query_row("SELECT COUNT(*) FROM companies", [], |row| row
+                .get::<_, i64>(0))
+            .is_err());
+
+        drop(live);
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&live_path, perms).unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
 

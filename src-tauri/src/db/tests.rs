@@ -1292,6 +1292,7 @@ fn company_logo_is_copied_validated_and_cleared() {
 fn data_dir_override_ignores_unset_or_blank_values() {
     assert_eq!(data_dir_override(None), None);
     assert_eq!(data_dir_override(Some("  ".to_string())), None);
+    assert_eq!(data_dir_override(Some("   ".to_string())), None);
     assert_eq!(
         data_dir_override(Some("C:/tmp/cf-e2e".to_string())),
         Some(PathBuf::from("C:/tmp/cf-e2e"))

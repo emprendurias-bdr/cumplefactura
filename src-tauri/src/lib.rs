@@ -9,6 +9,8 @@ mod commands;
 mod core_e2e;
 mod db;
 mod domain;
+#[cfg(test)]
+mod golden;
 mod services;
 
 /// Inicializa SQLite, plugin dialog, el gestor del sidecar y el `invoke_handler`.

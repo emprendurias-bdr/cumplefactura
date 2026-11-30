@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sfLR:RegFactuSistemaFacturacion xmlns:sfLR="https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/SuministroLR.xsd" xmlns:sf="https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/SuministroInformacion.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
+  <sfLR:Cabecera>
+    <sf:ObligadoEmision>
+      <sf:NombreRazon>Demo &amp; Test SL</sf:NombreRazon>
+      <sf:NIF>B00000000</sf:NIF>
+    </sf:ObligadoEmision>
+  </sfLR:Cabecera>
+  <sfLR:RegistroFactura>
+    <sf:RegistroAnulacion>
+      <sf:IDVersion>1.0</sf:IDVersion>
+      <sf:IDFactura>
+        <sf:IDEmisorFacturaAnulada>B00000000</sf:IDEmisorFacturaAnulada>
+        <sf:NumSerieFacturaAnulada>A-7</sf:NumSerieFacturaAnulada>
+        <sf:FechaExpedicionFacturaAnulada>28-05-2026</sf:FechaExpedicionFacturaAnulada>
+      </sf:IDFactura>
+      <sf:Encadenamiento>
+        <sf:RegistroAnterior>
+          <sf:IDEmisorFactura>B00000000</sf:IDEmisorFactura>
+          <sf:NumSerieFactura>A-7</sf:NumSerieFactura>
+          <sf:FechaExpedicionFactura>28-05-2026</sf:FechaExpedicionFactura>
+          <sf:Huella>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</sf:Huella>
+        </sf:RegistroAnterior>
+      </sf:Encadenamiento>
+      <sf:SistemaInformatico>
+        <sf:NombreRazon>VENDINGSAIZARAGON, S.L.</sf:NombreRazon>
+        <sf:NIF>B98945173</sf:NIF>
+        <sf:NombreSistemaInformatico>CumpleFactura</sf:NombreSistemaInformatico>
+        <sf:IdSistemaInformatico>CF</sf:IdSistemaInformatico>
+        <sf:Version>1.0.0-rc.1</sf:Version>
+        <sf:NumeroInstalacion>LOCAL-B00000000</sf:NumeroInstalacion>
+        <sf:TipoUsoPosibleSoloVerifactu>S</sf:TipoUsoPosibleSoloVerifactu>
+        <sf:TipoUsoPosibleMultiOT>S</sf:TipoUsoPosibleMultiOT>
+        <sf:IndicadorMultiplesOT>N</sf:IndicadorMultiplesOT>
+      </sf:SistemaInformatico>
+      <sf:FechaHoraHusoGenRegistro>2026-05-28T12:05:00Z</sf:FechaHoraHusoGenRegistro>
+      <sf:TipoHuella>01</sf:TipoHuella>
+      <sf:Huella>C426DA2C74FEC4195E5DF3DB9036DD2175E6EC353BDC67536DA04514DFD98876</sf:Huella>
+    </sf:RegistroAnulacion>
+  </sfLR:RegistroFactura>
+</sfLR:RegFactuSistemaFacturacion>

@@ -5,10 +5,11 @@
  */
 import { t } from "../i18n/es";
 import { href } from "../lib/routes";
+import type { SendingEnvironment } from "../types";
 import { sendingStatus } from "../ui/status";
 import { StatusChip } from "../ui/StatusChip";
 
-export function SendingChip({ environment, enabled }: { environment: "test" | "production"; enabled: boolean }) {
+export function SendingChip({ environment, enabled }: { environment: SendingEnvironment; enabled: boolean }) {
   return (
     <a className="cf-chainchip" href={href({ section: "ajustes", tab: "fiscalidad" })} title={t("envioEstado.ayuda")}>
       <StatusChip status={sendingStatus(environment, enabled)} detail={enabled ? undefined : t("envioEstado.apagado")} />

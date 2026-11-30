@@ -45,9 +45,10 @@
 @media (max-width: 1279px) { .bdr-top .cf-ctx:nth-of-type(2) .bdr-label, .cf-searchbtn__text { display: none; } .bdr-search.cf-searchbtn { flex: 0 1 auto; } }
 
 /* --- Menú nativo <details> (fila ⋯, avatar) --- */
-.cf-menu { position: relative; }
-.cf-menu > summary { list-style: none; cursor: pointer; }
-.cf-menu > summary::-webkit-details-marker { display: none; }
+.cf-menu, .cf-more { position: relative; }
+.cf-menu > summary, .cf-more > summary { list-style: none; }
+.cf-menu > summary::-webkit-details-marker, .cf-more > summary::-webkit-details-marker { display: none; }
+.cf-menu > summary { cursor: pointer; }
 .cf-menu__list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 200px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r-s); box-shadow: var(--sombra-2); padding: 6px; display: flex; flex-direction: column; }
 .cf-menu__item { text-align: left; background: transparent; border: 0; color: var(--fg); font: 500 13.5px var(--fuente-sans); padding: 8px 10px; border-radius: 8px; cursor: pointer; transition: background-color var(--mov-micro) var(--mov-ease-out); }
 .cf-menu__item:hover:not(:disabled) { background: var(--surface-2); }
@@ -99,13 +100,12 @@ a.bdr-btn--secondary { color: var(--fg); }
 .cf-prose p, .cf-prose ul { margin: 0 0 12px; }
 .cf-prose > :last-child { margin-bottom: 0; }
 
-
-
 /* --- Formularios --- */
 .cf-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; align-items: start; }
 .cf-form-grid--panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cf-check, .cf-radio { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; cursor: pointer; min-height: 32px; }
-.cf-check input, .cf-radio input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accion-bg); flex: none; }
+.cf-check input, .cf-radio input, .cf-col-check input { width: 18px; height: 18px; accent-color: var(--accion-bg); }
+.cf-check input, .cf-radio input { margin: 2px 0 0; flex: none; }
 .cf-radio > span { display: flex; flex-direction: column; gap: 2px; }
 .cf-radio { padding: 8px 10px; border-radius: var(--r-s); }
 .cf-radio.is-disabled { cursor: not-allowed; background: var(--surface-2); color: var(--muted); }
@@ -123,13 +123,11 @@ a.bdr-btn--secondary { color: var(--fg); }
 
 /* --- Filtros de lista --- */
 .cf-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.cf-stack > .bdr-search { flex: none; height: 42px; max-width: none; border-color: var(--line-strong); background: var(--surface); }
+/* En columna (Clientes) el buscador no crece: el flex de .cf-filters__search sería su altura. */
+.cf-stack > .bdr-search { flex: none; }
 .cf-filters__search { flex: 1 1 260px; max-width: none; height: 42px; border-color: var(--line-strong); background: var(--surface); }
 .cf-filter__select { width: auto; min-width: 150px; }
 .cf-filters__count { margin-left: auto; }
-.cf-more { position: relative; }
-.cf-more > summary { list-style: none; }
-.cf-more > summary::-webkit-details-marker { display: none; }
 .cf-more__body { position: absolute; z-index: 25; top: calc(100% + 6px); left: 0; display: grid; grid-template-columns: repeat(2, minmax(180px, 1fr)); gap: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-s); box-shadow: var(--sombra-2); }
 .cf-more__body--end { left: auto; right: 0; } /* desplegable alineado a la derecha (hero) */
 .cf-filter-inline { gap: 6px; }
@@ -140,7 +138,6 @@ a.bdr-btn--secondary { color: var(--fg); }
 .cf-selectbar .bdr-btn--ghost { color: var(--bg); }
 .cf-selectbar .cf-reason { color: var(--bg); opacity: .85; }
 .cf-col-check, .cf-col-menu { width: 44px; }
-.cf-col-check input { width: 18px; height: 18px; accent-color: var(--accion-bg); }
 .bdr-table tbody tr:focus-visible { outline: 3px solid var(--menta); outline-offset: -3px; }
 .bdr-table tfoot td { background: var(--surface-2); font-weight: 600; }
 .bdr-table tbody tr:hover td { cursor: default; }
@@ -179,11 +176,10 @@ a.bdr-btn--secondary { color: var(--fg); }
 .cf-tabs a:hover { color: var(--fg); background: var(--surface-2); }
 .cf-tabs a[aria-current="page"] { color: var(--fg); font-weight: 700; box-shadow: inset 0 -3px 0 var(--fg); }
 
-/* --- Panel lateral de formulario (clientes, productos) --- */
-.cf-sidepanel { position: sticky; top: 72px; }
+/* --- Panel lateral de formulario (clientes, productos) y vista previa: fijos al desplazar --- */
+.cf-sidepanel, .cf-preview { position: sticky; top: 72px; }
 
 /* --- Vista previa: la hoja lleva los tokens de claro (data-apariencia en la hoja) --- */
-.cf-preview { position: sticky; top: 72px; }
 .cf-sheet { font-size: 11px; min-height: 480px; background: var(--surface); color: var(--fg); }
 .cf-sheet__head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .cf-sheet__brand { display: flex; gap: 8px; align-items: center; min-width: 0; }

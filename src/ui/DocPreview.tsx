@@ -11,6 +11,7 @@
  */
 import type { ReactNode } from "react";
 import { t } from "../i18n/es";
+import { baseName } from "../lib/format";
 import { formatCents, formatPercent } from "../lib/moneyFormat";
 
 export type PreviewLine = {
@@ -55,7 +56,7 @@ const pct = (bp?: number | null) => (bp ? formatPercent(bp) : "");
 const PRICE_HEADS = ["lineas.precio", "preview.dto", "totales.iva", "preview.irpf", "lineas.importe"] as const;
 
 export function DocPreview({ caption, title, number, date, issuer, customer, lines, totals, total, legend, qr, note, notes, dueDate, logo, prices = true }: Props) {
-  const logoName = logo ? logo.split(/[\\/]/).pop() : null;
+  const logoName = logo ? baseName(logo) : null;
   return (
     <aside className="bdr-preview cf-preview" aria-label={caption}>
       <div className="bdr-label">{caption}</div>

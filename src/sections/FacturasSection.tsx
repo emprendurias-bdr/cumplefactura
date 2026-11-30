@@ -16,13 +16,14 @@ import { ISSUED_STATUSES } from "../lib/progress";
 import { href } from "../lib/routes";
 import { go } from "../shell/useRoute";
 import { SEARCH_ID } from "../shell/Shell";
-import { PAGE_SIZE, type InvoiceSummary } from "../types";
+import type { InvoiceSummary } from "../types";
 import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
 import { DataTable, type Column } from "../ui/DataTable";
 import { EmptyState } from "../ui/EmptyState";
 import { Checkbox, DateInput, Field, Select } from "../ui/Field";
 import { Accent, Hero } from "../ui/Hero";
+import { Pager } from "../ui/Pager";
 import { Skeleton, useDelayedLoading } from "../ui/Skeleton";
 import { invoiceKind, invoiceStatus, paymentStatus } from "../ui/status";
 import { StatusChip } from "../ui/StatusChip";
@@ -42,6 +43,7 @@ export function FacturasSection(c: Ctx) {
   const showSkeleton = useDelayedLoading(m.loading && m.invoices.length === 0);
 
   useEffect(() => {
+    // Sin cambio real no se busca: evita una consulta al montar y tras «Limpiar».
     if (search === m.filters.search) return;
     const timer = setTimeout(() => {
       const next = { ...m.filters, search };
@@ -58,8 +60,10 @@ export function FacturasSection(c: Ctx) {
   };
 
   const withProgress = m.invoices.map((invoice) => ({ invoice, progress: invoiceProgress(c, invoice) }));
+  // El estado de envío no es un filtro de Rust: se calcula aquí, sobre la página ya cargada.
   const rows = withProgress.filter(({ progress }) => {
     if (!sending) return true;
+    // «Sin enviar» agrupa los pasos anteriores al primer intento de envío.
     if (sending === "sinEnviar") return ["sinEmitir", "emitida", "registrada", "xml"].includes(progress.summary);
     return progress.summary === sending;
   });
@@ -154,7 +158,7 @@ export function FacturasSection(c: Ctx) {
           </>
         }
         primary={
-          <a className="bdr-btn bdr-btn--primary" href="#/facturas/nueva" aria-keyshortcuts="N">
+          <a className="bdr-btn bdr-btn--primary" href={href({ section: "facturas", id: "nueva" })} aria-keyshortcuts="N">
             {t("acciones.nuevaFactura")}
           </a>
         }
@@ -197,7 +201,7 @@ export function FacturasSection(c: Ctx) {
       ) : rows.length === 0 ? (
         <EmptyState
           text={filtered ? t("facturas.vacioFiltros") : t("facturas.vacio")}
-          action={filtered ? undefined : <a className="bdr-btn bdr-btn--secondary" href="#/facturas/nueva">{t("acciones.nuevaFactura")}</a>}
+          action={filtered ? undefined : <a className="bdr-btn bdr-btn--secondary" href={href({ section: "facturas", id: "nueva" })}>{t("acciones.nuevaFactura")}</a>}
         />
       ) : (
         <DataTable
@@ -213,7 +217,7 @@ export function FacturasSection(c: Ctx) {
               ...(invoice.status === "Draft" ? [{ label: t("ficha.editar"), onSelect: () => open(invoice) }] : []),
               { label: t("facturas.pdf"), onSelect: () => void m.exportPdf(invoice.id) },
               { label: t("facturas.json"), onSelect: () => void m.exportJson(invoice.id) },
-              { label: t("facturas.enviar"), disabled: !issued, onSelect: () => { c.vf.selectInvoice(invoice.id); go("#/verifactu"); } },
+              { label: t("facturas.enviar"), disabled: !issued, onSelect: () => { c.vf.selectInvoice(invoice.id); go(href({ section: "verifactu" })); } },
               { label: t("facturas.rectificar"), disabled: !issued || invoice.kind === "Rectifying", onSelect: () => go(href({ section: "facturas", id: invoice.id, action: "rectificar" })) },
               { label: t("facturas.anular"), danger: true, disabled: !issued && invoice.status !== "VoidRejected", onSelect: () => setToVoid(invoice) },
             ];
@@ -222,13 +226,7 @@ export function FacturasSection(c: Ctx) {
             <div className="cf-row cf-between">
               <strong>{t("facturas.enVista", { n: rows.length })}</strong>
               <span className="cf-row">
-                <Button size="sm" variant="ghost" disabled={m.pages.invoice === 0} onClick={() => void m.changePage("invoice", m.pages.invoice - 1)}>
-                  {t("comun.anterior")}
-                </Button>
-                <span className="m bdr-small">{t("comun.pagina", { n: m.pages.invoice + 1 })}</span>
-                <Button size="sm" variant="ghost" disabled={m.invoices.length < PAGE_SIZE} onClick={() => void m.changePage("invoice", m.pages.invoice + 1)}>
-                  {t("comun.siguiente")}
-                </Button>
+                <Pager page={m.pages.invoice} count={m.invoices.length} onPage={(page) => void m.changePage("invoice", page)} />
                 <strong className="m">{formatCents(pageTotal)}</strong>
               </span>
             </div>

@@ -7,6 +7,7 @@
  * Rutas y referencia del vault, solo en «Herramientas técnicas».
  */
 import { t } from "../../i18n/es";
+import { baseName } from "../../lib/format";
 import { isoDate } from "../../lib/invoiceDate";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -14,10 +15,9 @@ import { Card } from "../../ui/Card";
 import { Field, Input } from "../../ui/Field";
 import { expiryStatus } from "../../ui/status";
 import { StatusChip } from "../../ui/StatusChip";
+import { TechDetails } from "../../ui/TechDetails";
 import type { Model } from "../../useCumpleFactura";
 import type { Ctx } from "../ctx";
-
-const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
 
 export function CertificadoFields({ m }: { m: Model }) {
   return (
@@ -50,7 +50,7 @@ export function CertificadoFields({ m }: { m: Model }) {
       <div className="bdr-field">
         <span>{t("cert.carpeta")}</span>
         <span className="cf-row">
-          <span className="bdr-chip bdr-chip--neu m">{folderName(m.exportDir) || t("cert.sinCarpeta")}</span>
+          <span className="bdr-chip bdr-chip--neu m">{baseName(m.exportDir) || t("cert.sinCarpeta")}</span>
           <Button size="sm" icon="folderOpen" onClick={() => void m.pickExportDirectory()}>{t("cert.elegirCarpeta")}</Button>
         </span>
         <span className="bdr-help">{t("cert.carpetaAyuda")}</span>
@@ -64,7 +64,7 @@ export function AjustesCertificado({ m, vf }: Ctx) {
   return (
     <>
       <Card>
-        <form className="cf-form-grid" onSubmit={(e) => { e.preventDefault(); void m.saveSettings(); }}>
+        <form className="cf-form-grid" onSubmit={m.saveSettings}>
           <CertificadoFields m={m} />
           <div className="cf-row cf-end cf-wide">
             <Button type="submit" variant="primary">{t("ajustes.guardar")}</Button>
@@ -80,8 +80,7 @@ export function AjustesCertificado({ m, vf }: Ctx) {
         <p className="bdr-small">{vf.certificatePassword ? t("cert.enMemoria") : t("cert.noEnMemoria")}</p>
         {vf.certificatePassword ? <Button variant="ghost" size="sm" onClick={() => vf.setCertificatePassword("")}>{t("envio.olvidar")}</Button> : null}
       </Card>
-      <details className="cf-tech bdr-card">
-        <summary className="bdr-h2">{t("tecnico.titulo")}</summary>
+      <TechDetails>
         <div className="cf-form-grid">
           <Field label={t("tecnico.certificadoVault")} help={t("tecnico.certificadoAyuda")}>
             <Input mono value={vf.certificateRef} onChange={(e) => vf.setCertificateRef(e.target.value)} />
@@ -93,7 +92,7 @@ export function AjustesCertificado({ m, vf }: Ctx) {
             <Input mono value={m.passwordMode} readOnly />
           </Field>
         </div>
-      </details>
+      </TechDetails>
     </>
   );
 }

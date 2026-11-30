@@ -8,6 +8,7 @@ import type { ReactElement } from "react";
 import { t } from "../i18n/es";
 import { href, SETTINGS_TABS, type SettingsTab } from "../lib/routes";
 import { Hero } from "../ui/Hero";
+import { Tabs } from "../ui/Tabs";
 import { AjustesAcerca } from "./ajustes/AjustesAcerca";
 import { AjustesAvanzado } from "./ajustes/AjustesAvanzado";
 import { AjustesCertificado } from "./ajustes/AjustesCertificado";
@@ -33,13 +34,7 @@ export function AjustesSection(c: Ctx) {
   return (
     <>
       <Hero plain label={t("nav.ajustes")} title={t(`ajustes.${tab}`)} support={t(`ajustes.${tab}Ayuda`)} />
-      <nav className="cf-tabs" aria-label={t("ajustes.secciones")}>
-        {SETTINGS_TABS.map((item) => (
-          <a key={item} href={href({ section: "ajustes", tab: item })} aria-current={item === tab ? "page" : undefined}>
-            {t(`ajustes.${item}`)}
-          </a>
-        ))}
-      </nav>
+      <Tabs label={t("ajustes.secciones")} items={SETTINGS_TABS} current={tab} href={(item) => href({ section: "ajustes", tab: item })} text={(item) => t(`ajustes.${item}`)} />
       <Page {...c} />
     </>
   );

@@ -28,9 +28,22 @@ export function aeatErrors(row: { errores?: AeatError[]; codigo_error: string | 
   return row.codigo_error || row.descripcion_error ? [{ codigo: row.codigo_error, descripcion: row.descripcion_error }] : [];
 }
 
+/** Último tramo de una ruta Windows o Unix (archivo o carpeta), para enseñarlo sin la ruta entera. */
+export function baseName(path: string) {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+}
+
+/** Texto para buscar sin mayúsculas ni tildes: «álava» encuentra «Alava». */
+export function fold(text: string) {
+  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+}
+
+/** Serie de factura por defecto (empresa nueva, serie sin código). */
+export const DEFAULT_INVOICE_SERIES = "A";
+
 /** Compone código de serie (opcionalmente con año fiscal). */
 export function resolvedSeriesCode(code: string, year: number, includeYear: boolean) {
-  const normalized = code.trim().toUpperCase() || "A";
+  const normalized = code.trim().toUpperCase() || DEFAULT_INVOICE_SERIES;
   return includeYear ? `${normalized}${year}` : normalized;
 }
 
@@ -57,7 +70,7 @@ export function emptyCompanyForm(): CompanyForm {
     municipality: "",
     province: "",
     country_code: "ES",
-    default_series: "A",
+    default_series: DEFAULT_INVOICE_SERIES,
   };
 }
 
@@ -120,7 +133,10 @@ export function customerToForm(value: Customer): CustomerForm {
   };
 }
 
-/** Producto SQLite → form (céntimos/basis points → strings UI). */
+/**
+ * Producto SQLite → form (céntimos/basis points → strings UI). Decimales con punto, a diferencia de
+ * `invoiceToLines` (coma): unificarlos cambiaría lo que ve la persona en el formulario de producto.
+ */
 export function productToForm(value: Product): ProductForm {
   return {
     sku: value.sku,
@@ -144,6 +160,7 @@ export function decimal(value: string) {
 
 /** String euros UI → céntimos enteros para Rust. */
 export function eurosToCents(value: string) {
+  // Redondeo al céntimo: 0,1 + 0,2 en coma flotante no da 30 céntimos exactos.
   return Math.round(decimal(value) * 100);
 }
 
@@ -170,6 +187,7 @@ export function roundDiv(n: number, d: number) {
 
 /** Valida línea lista para draft/issue (qty entera > 0, importes finitos). */
 export function isInvoiceLineReady(line: InvoiceLineForm) {
+  // Cantidad entera: Rust la guarda como entero y rechazaría la línea al guardar.
   const quantity = decimal(line.quantity);
   const unitPrice = decimal(line.unit_price_euros);
   const discount = percentToBasisPoints(line.discount_rate_percent);
@@ -216,9 +234,14 @@ export function lineToInput(line: InvoiceLineForm): InvoiceLineInput {
   };
 }
 
-/** D8: líneas marcadas «pendiente de precio» que siguen a 0 € (bloquean la emisión, `price_pending_lines:<n>`). */
+/** D8: línea marcada «pendiente de precio» que sigue a 0 € (o sin importe válido). */
+export function isPricePending(line: InvoiceLineForm): boolean {
+  return Boolean(line.price_pending) && !(eurosToCents(line.unit_price_euros) > 0);
+}
+
+/** D8: cuántas líneas pendientes de precio quedan (bloquean la emisión, `price_pending_lines:<n>`). */
 export function pendingPriceLines(lines: InvoiceLineForm[]): number {
-  return lines.filter((line) => line.price_pending && !(eurosToCents(line.unit_price_euros) > 0)).length;
+  return lines.filter(isPricePending).length;
 }
 
 /** “Usar en línea”: rellena la primera línea editable desde el catálogo. */
@@ -230,6 +253,7 @@ export function productToInvoiceLine(product: Product, lineId: string): InvoiceL
     unit_price_euros: (product.unit_price_cents / 100).toString(),
     discount_rate_percent: product.discount_rate_basis_points ? (product.discount_rate_basis_points / 100).toString() : "0",
     tax_rate_percent: (product.tax_rate_basis_points / 100).toString(),
+    // Sin retención, vacío (no «0»): igual que una línea nueva, donde el IRPF queda en blanco.
     withholding_rate_percent: product.withholding_rate_basis_points ? (product.withholding_rate_basis_points / 100).toString() : "",
   };
 }
@@ -265,8 +289,7 @@ export function editorTotals(lines: InvoiceLineForm[]) {
   for (const line of lines) {
     if (!isInvoiceLineReady(line)) continue;
     const input = lineToInput(line);
-    const discount = input.discount_rate_basis_points ?? 0;
-    const lineBase = roundDiv(input.quantity * input.unit_price_cents * (10_000 - discount), 10_000);
+    const lineBase = inputBaseCents(input);
     base += lineBase;
     withholding += roundDiv(lineBase * (input.withholding_rate_basis_points ?? 0), 10_000);
     const tax = input.tax_rate_basis_points;
@@ -290,6 +313,37 @@ export function editorTotals(lines: InvoiceLineForm[]) {
     total_cents: base + taxCents + surchargeCents - withholding,
   };
 }
+
+/** Base de una línea al céntimo (cantidad × precio − descuento), igual que `build_lines` en Rust. */
+function inputBaseCents(input: InvoiceLineInput) {
+  return roundDiv(input.quantity * input.unit_price_cents * (10_000 - (input.discount_rate_basis_points ?? 0)), 10_000);
+}
+
+/** Importe (base) de una línea del editor; solo tiene sentido si `isInvoiceLineReady`. */
+export function lineBaseCents(line: InvoiceLineForm) {
+  return inputBaseCents(lineToInput(line));
+}
+
+/**
+ * Filas del desglose de SourceBreakdown y DocPreview: base, IVA, recargo (solo si lo hay) e IRPF en
+ * negativo. `vat_cents` es solo IVA, sin el recargo.
+ */
+export function totalsRows(totals: { taxable_base_cents: number; vat_cents: number; surcharge_cents: number; withholding_cents: number }) {
+  return [
+    { label: t("totales.base"), cents: totals.taxable_base_cents },
+    { label: t("totales.iva"), cents: totals.vat_cents },
+    ...(totals.surcharge_cents ? [{ label: t("totales.recargo"), cents: totals.surcharge_cents }] : []),
+    { label: t("totales.irpf"), cents: -totals.withholding_cents },
+  ];
+}
+
+/**
+ * Abono fijo de la rectificativa parcial (−10,00 € al 21 %), heredado de la versión anterior: lo
+ * envía `issueRectifyingInvoice` y lo enseña el asistente. `iva` sale con el mismo redondeo que Rust.
+ */
+export const ABONO = { unit_price_cents: -1000, tax_rate_basis_points: 2100 } as const;
+const abonoIva = roundDiv(ABONO.unit_price_cents * ABONO.tax_rate_basis_points, 10_000);
+export const ABONO_TOTALS = { base: ABONO.unit_price_cents, iva: abonoIva, total: ABONO.unit_price_cents + abonoIva };
 
 /** Une dir+file asumiendo separador Windows o Unix según `dir`. */
 function joinPath(dir: string, file: string) {

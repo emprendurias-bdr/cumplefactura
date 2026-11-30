@@ -56,6 +56,7 @@ export function RemisionAviso({ vf }: { vf: Verifactu }) {
 
 export function RemisionCierre({ vf }: { vf: Verifactu }) {
   const [asking, setAsking] = useState(false);
+  // Ref y no estado: el aviso de cierre se registra una vez y debe leer el pendiente de ahora.
   const pending = useRef(0);
   pending.current = vf.remision?.pending ?? 0;
 

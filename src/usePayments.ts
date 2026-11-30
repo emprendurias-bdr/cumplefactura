@@ -8,22 +8,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { t } from "./i18n/es";
+import { action } from "./lib/action";
+import { quiet } from "./lib/tauri";
 import type { Payment, PaymentInput } from "./types";
-import { action } from "./useCumpleFactura";
 
 export type PaymentTarget = { invoiceId: string } | { commercialDocumentId: string };
 
 export function usePayments(target: PaymentTarget | null, onChange: () => void | Promise<void>) {
   const [payments, setPayments] = useState<Payment[]>([]);
+  // El objetivo llega como objeto nuevo en cada render: la clave estable evita recargar en bucle.
   const key = target ? JSON.stringify(target) : "";
 
   async function load() {
     if (!target) return setPayments([]);
-    try {
-      setPayments(await invoke<Payment[]>("payment_list", target));
-    } catch {
-      setPayments([]);
-    }
+    setPayments(await quiet(() => invoke<Payment[]>("payment_list", target), []));
   }
 
   useEffect(() => {

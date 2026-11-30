@@ -6,11 +6,12 @@
  * obligatorio en borrados y anulaciones de documentos). El botón queda deshabilitado hasta cumplirlos.
  * Ctrl+Enter confirma si está permitido.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { t } from "../i18n/es";
 import { Button } from "./Button";
 import { Callout } from "./Callout";
 import { Checkbox, Field } from "./Field";
+import { useDialog } from "./useDialog";
 
 type Props = {
   open: boolean;
@@ -30,21 +31,13 @@ type Props = {
 export function ConfirmDialog(props: Props) {
   const { open, title, consequences, irreversible, verb, danger, acknowledge, reason, loadingText, onConfirm, onCancel } = props;
   const [loading, setLoading] = useState(false);
-  const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [understood, setUnderstood] = useState(false);
   const [motive, setMotive] = useState("");
-
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      setUnderstood(false);
-      setMotive("");
-      dialog.showModal();
-    }
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
+  const ref = useDialog(open, () => {
+    setUnderstood(false);
+    setMotive("");
+  });
 
   const allowed = (!acknowledge || understood) && (!reason || motive.trim().length > 0) && !loading;
   async function confirm() {

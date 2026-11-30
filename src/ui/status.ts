@@ -4,6 +4,7 @@
  * pone el tono. Ninguna pantalla decide colores de estado por su cuenta.
  */
 import type { Key } from "../i18n/es";
+import type { SendingEnvironment } from "../types";
 
 export type Tone = "ok" | "info" | "warn" | "err" | "neu";
 export type Status = { tone: Tone; label: Key };
@@ -14,7 +15,7 @@ const s = (tone: Tone, label: Key): Status => ({ tone, label });
 const UNKNOWN = s("neu", "estado.desconocido");
 
 /** S3: entorno de envío a la AEAT. Producción encendida avisa; apagado es neutro. */
-export function sendingStatus(environment: "test" | "production", enabled: boolean): Status {
+export function sendingStatus(environment: SendingEnvironment, enabled: boolean): Status {
   if (environment === "production") return s(enabled ? "warn" : "neu", "envioEstado.produccion");
   return s(enabled ? "info" : "neu", "envioEstado.pruebas");
 }

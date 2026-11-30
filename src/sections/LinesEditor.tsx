@@ -12,7 +12,20 @@
 import { useState } from "react";
 import { Icon } from "../components/Icon";
 import { t } from "../i18n/es";
-import { chargesVat, decimal, editorTotals, eurosToCents, invoiceToLines, isInvoiceLineReady, lineToInput, newInvoiceLine, productToInvoiceLine, VAT_TREATMENTS } from "../lib/format";
+import {
+  chargesVat,
+  decimal,
+  editorTotals,
+  invoiceToLines,
+  isInvoiceLineReady,
+  isPricePending,
+  lineBaseCents,
+  lineToInput,
+  newInvoiceLine,
+  productToInvoiceLine,
+  totalsRows,
+  VAT_TREATMENTS,
+} from "../lib/format";
 import { formatCents } from "../lib/moneyFormat";
 import type { InvoiceLineForm, InvoiceLineInput, Product } from "../types";
 import { Button } from "../ui/Button";
@@ -59,7 +72,7 @@ export function LinesEditor({ lines, products, onChange, onAdd, onRemove, readOn
           {lines.map((line, index) => {
             const n = index + 1;
             const badPrice = line.unit_price_euros.trim() !== "" && !Number.isFinite(decimal(line.unit_price_euros));
-            const pending = Boolean(line.price_pending) && !(eurosToCents(line.unit_price_euros) > 0);
+            const pending = isPricePending(line);
             return (
               <tr key={line.id} className={pending ? "cf-line--pending" : isInvoiceLineReady(line) ? undefined : "cf-line--incomplete"}>
                 <td>
@@ -93,7 +106,7 @@ export function LinesEditor({ lines, products, onChange, onAdd, onRemove, readOn
                     </td>
                   );
                 })}
-                <td className="num">{isInvoiceLineReady(line) ? formatCents(editorTotals([line]).taxable_base_cents) : "—"}</td>
+                <td className="num">{isInvoiceLineReady(line) ? formatCents(lineBaseCents(line)) : "—"}</td>
                 <td>
                   {readOnly ? null : (
                     <button type="button" className="bdr-icon-btn" aria-label={t("lineas.ariaQuitar", { n })} title={t("lineas.ariaQuitar", { n })} disabled={lines.length === 1} onClick={() => onRemove(line.id)}>
@@ -143,14 +156,9 @@ export function previewOf(lines: InvoiceLineForm[]) {
     totals,
     lines: lines.filter(isInvoiceLineReady).map((line) => ({
       ...lineToInput(line),
-      amount_cents: editorTotals([line]).taxable_base_cents,
+      amount_cents: lineBaseCents(line),
     })),
-    rows: [
-      { label: t("totales.base"), cents: totals.taxable_base_cents },
-      { label: t("totales.iva"), cents: totals.tax_cents },
-      ...(totals.surcharge_cents ? [{ label: t("totales.recargo"), cents: totals.surcharge_cents }] : []),
-      { label: t("totales.irpf"), cents: -totals.withholding_cents },
-    ],
+    rows: totalsRows({ ...totals, vat_cents: totals.tax_cents }),
   };
 }
 

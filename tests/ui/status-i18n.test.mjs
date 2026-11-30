@@ -1,7 +1,7 @@
 // status.ts es el único mapa estado → tono, y cada texto existe en i18n/es.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockerText, envLabel, errorText, es, t } from "../../src/i18n/es.ts";
+import { envLabel, errorText, es, t } from "../../src/i18n/es.ts";
 import {
   activeStatus,
   chainStatus,
@@ -56,7 +56,7 @@ test("backend error codes are translated, with their detail", () => {
   assert.equal(errorText(new Error("validation_error:day_of_period")), "Revisa el día del periodo (1 a 28).");
   assert.match(errorText("transition_not_allowed:draft→paid"), /draft→paid/);
   assert.match(errorText("restore_rollback_failed:disk full"), /No se pudo restaurar/);
-  assert.match(blockerText("certificate_password_required"), /contraseña/);
+  assert.match(errorText("certificate_password_required"), /contraseña/);
   for (const code of ["not_draft", "empty_lines", "mixed_customers", "mixed_months", "already_invoiced", "not_delivered", "reason_required", "io_error:x", "not_found", "xml_already_accepted_by_aeat", "backup_not_sqlite", "backup_newer_than_app"])
     assert.doesNotMatch(errorText(code), /Detalle técnico/, code);
 });

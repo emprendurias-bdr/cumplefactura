@@ -6,15 +6,16 @@
  */
 import { useState } from "react";
 import { t } from "../../i18n/es";
+import { baseName } from "../../lib/format";
 import type { BackupRestoreResult } from "../../types";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Card } from "../../ui/Card";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { Field, Input } from "../../ui/Field";
+import { TechDetails } from "../../ui/TechDetails";
 import type { Ctx } from "../ctx";
-
-const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+import { PathField } from "../PathField";
 
 function RestoreResult({ result }: { result: BackupRestoreResult }) {
   if (result.status === "restored")
@@ -38,14 +39,14 @@ export function AjustesCopias({ m }: Ctx) {
         <div className="cf-row">
           <Button variant="primary" onClick={() => void m.exportBackup()}>{t("copias.crear")}</Button>
         </div>
-        {m.backup ? <Callout tone="ok" live title={t("copias.creada")}>{fileName(m.backup.target_path)}</Callout> : null}
+        {m.backup ? <Callout tone="ok" live title={t("copias.creada")}>{baseName(m.backup.target_path)}</Callout> : null}
       </Card>
 
       <Card title={t("copias.restaurarTitulo")}>
         <p className="bdr-small">{t("copias.restaurarAyuda")}</p>
         <div className="cf-row">
           <Button icon="folderOpen" onClick={() => void m.pickRestoreFile()}>{t("copias.elegir")}</Button>
-          <span className="m bdr-small">{fileName(m.paths.restore) || t("copias.sinElegir")}</span>
+          <span className="m bdr-small">{baseName(m.paths.restore) || t("copias.sinElegir")}</span>
         </div>
         <div className="cf-row">
           <Button onClick={() => void m.restoreBackup(false)} disabled={!m.paths.restore} reason={m.paths.restore ? null : t("copias.motivoElegir")}>
@@ -58,15 +59,9 @@ export function AjustesCopias({ m }: Ctx) {
         {m.restore ? <RestoreResult result={m.restore} /> : null}
       </Card>
 
-      <details className="cf-tech bdr-card">
-        <summary className="bdr-h2">{t("tecnico.titulo")}</summary>
+      <TechDetails>
         <div className="cf-form-grid">
-          <Field label={t("tecnico.rutaCopia")}>
-            <span className="cf-row">
-              <Input mono value={m.paths.backup} readOnly aria-label={t("tecnico.rutaCopia")} />
-              <Button size="sm" icon="folderOpen" onClick={() => void m.pickSavePath(t("tecnico.rutaCopia"), "backup", ["sqlite3", "sqlite", "db"])}>{t("comun.elegir")}</Button>
-            </span>
-          </Field>
+          <PathField m={m} label={t("tecnico.rutaCopia")} path="backup" ext={["sqlite3", "sqlite", "db"]} />
           <Field label={t("tecnico.rutaRestaurar")}>
             <Input mono value={m.paths.restore} readOnly />
           </Field>
@@ -81,11 +76,11 @@ export function AjustesCopias({ m }: Ctx) {
             <dd>{m.restore.notes.join(" · ") || "—"}</dd>
           </dl>
         ) : null}
-      </details>
+      </TechDetails>
 
       <ConfirmDialog
         open={confirming}
-        title={t("copias.confirmTitulo", { archivo: fileName(m.paths.restore) })}
+        title={t("copias.confirmTitulo", { archivo: baseName(m.paths.restore) })}
         consequences={[t("copias.c1"), t("copias.c2"), t("copias.c3"), t("copias.c4")]}
         irreversible={t("copias.irreversible")}
         verb={t("copias.restaurar")}

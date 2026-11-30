@@ -8,15 +8,16 @@ import { t } from "../i18n/es";
 import { ActivityLog } from "../ui/ActivityLog";
 import { Button } from "../ui/Button";
 import { Field, Input } from "../ui/Field";
-import { PAGE_SIZE } from "../types";
+import { Pager } from "../ui/Pager";
+import { TechDetails } from "../ui/TechDetails";
 import type { Ctx } from "./ctx";
+import { PathField } from "./PathField";
 
 export function VerifactuTecnico({ m, vf }: Ctx) {
   const pre = vf.submitPreflight;
   const chain = m.fiscalChain;
   return (
-    <details className="cf-tech bdr-card">
-      <summary className="bdr-h2">{t("tecnico.titulo")}</summary>
+    <TechDetails>
       <div className="cf-stack">
         <p className="bdr-small">{t("tecnico.limiteSidecar")}</p>
         <p className="bdr-small">{t("tecnico.limitePreflight")}</p>
@@ -27,18 +28,8 @@ export function VerifactuTecnico({ m, vf }: Ctx) {
           <Field label={t("tecnico.endpoint")}>
             <Input mono value={m.sendingEndpoint} readOnly />
           </Field>
-          <Field label={t("tecnico.rutaXml")}>
-            <span className="cf-row">
-              <Input mono value={m.paths.xml} readOnly aria-label={t("tecnico.rutaXml")} />
-              <Button size="sm" icon="folderOpen" onClick={() => void m.pickSavePath(t("tecnico.rutaXml"), "xml", ["xml"])}>{t("comun.elegir")}</Button>
-            </span>
-          </Field>
-          <Field label={t("tecnico.rutaAnulacion")}>
-            <span className="cf-row">
-              <Input mono value={m.paths.cancelXml} readOnly aria-label={t("tecnico.rutaAnulacion")} />
-              <Button size="sm" icon="folderOpen" onClick={() => void m.pickSavePath(t("tecnico.rutaAnulacion"), "cancelXml", ["xml"])}>{t("comun.elegir")}</Button>
-            </span>
-          </Field>
+          <PathField m={m} label={t("tecnico.rutaXml")} path="xml" ext={["xml"]} />
+          <PathField m={m} label={t("tecnico.rutaAnulacion")} path="cancelXml" ext={["xml"]} />
         </div>
         <dl className="cf-dl cf-dl--mono">
           <dt>{t("tecnico.xmlExportado")}</dt>
@@ -88,11 +79,9 @@ export function VerifactuTecnico({ m, vf }: Ctx) {
           items={m.audit.map((item) => ({ id: item.id, when: item.occurred_at, what: item.action, who: item.actor, type: item.action }))}
         />
         <div className="cf-row">
-          <Button size="sm" variant="ghost" disabled={m.pages.audit === 0} onClick={() => void m.changePage("audit", m.pages.audit - 1)}>{t("comun.anterior")}</Button>
-          <span className="m bdr-small">{t("comun.pagina", { n: m.pages.audit + 1 })}</span>
-          <Button size="sm" variant="ghost" disabled={m.audit.length < PAGE_SIZE} onClick={() => void m.changePage("audit", m.pages.audit + 1)}>{t("comun.siguiente")}</Button>
+          <Pager page={m.pages.audit} count={m.audit.length} onPage={(page) => void m.changePage("audit", page)} />
         </div>
       </div>
-    </details>
+    </TechDetails>
   );
 }

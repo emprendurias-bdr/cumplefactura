@@ -15,8 +15,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { errorText, t } from "./i18n/es";
+import { action, need, run } from "./lib/action";
 import { ISSUED_STATUSES } from "./lib/progress";
-import { isMissingCommand } from "./lib/tauri";
+import { isMissingCommand, quiet } from "./lib/tauri";
 import type {
   AnulacionRejection,
   RemisionStatus,
@@ -26,10 +27,14 @@ import type {
   VerifactuXmlResult,
 } from "./types";
 import { toast } from "./ui/Toast";
-import { action, need, run, type Model } from "./useCumpleFactura";
+import type { Model } from "./useCumpleFactura";
 
 /** Una hora: reintento mínimo de la Orden HAC/1177/2024, art. 16.4. */
 export const RETRY_MS = 60 * 60 * 1000;
+/** Cada cuánto se refresca la antigüedad del pendiente (el aviso de «más de una hora»). */
+const STATUS_REFRESH_MS = 60 * 1000;
+/** Margen tras la espera de la AEAT: salir justo en el límite podría llegar antes de tiempo. */
+const WAIT_MARGIN_MS = 1000;
 
 /** `true` si el registro pendiente más antiguo lleva más de una hora sin remitir. */
 export function remisionOverdue(status: RemisionStatus | null, now = Date.now()): boolean {
@@ -83,6 +88,7 @@ export function useVerifactu(m: Model) {
         await m.refreshData();
       }
     } catch (error) {
+      // La manual ya avisó con toast (`run`); la automática no molesta: la siguiente vuelta reintenta.
       if (!isMissingCommand(error) && automatic) console.warn("remision_run", error);
     } finally {
       setRemisionRunning(false);
@@ -90,11 +96,9 @@ export function useVerifactu(m: Model) {
   }
 
   async function loadRemision() {
-    try {
-      setRemision(await invoke<RemisionStatus>("remision_status"));
-    } catch {
-      // Sin comando (navegador o versión anterior): no hay chip de remisión.
-    }
+    // Sin comando (navegador o versión anterior) no hay chip; un fallo puntual conserva el último estado.
+    const status = await quiet(() => invoke<RemisionStatus>("remision_status"), null);
+    if (status) setRemision(status);
   }
 
   // Al abrir la app y cada vez que se emite o anula: remitir lo nuevo. La clave es de ids y estados,
@@ -108,7 +112,7 @@ export function useVerifactu(m: Model) {
   // Reintento al menos cada hora (art. 16.4); la antigüedad del pendiente se refresca cada minuto.
   useEffect(() => {
     const retry = setInterval(() => void runRemision(true), RETRY_MS);
-    const refresh = setInterval(() => void loadRemision(), 60 * 1000);
+    const refresh = setInterval(() => void loadRemision(), STATUS_REFRESH_MS);
     return () => {
       clearInterval(retry);
       clearInterval(refresh);
@@ -118,17 +122,18 @@ export function useVerifactu(m: Model) {
   // Cuando acaba la espera que pidió la AEAT (TiempoEsperaEnvio), sale el siguiente.
   useEffect(() => {
     if (!remision?.pending || !waitUntil) return;
-    const timer = setTimeout(() => void runRemision(true), Math.max(0, waitUntil - Date.now()) + 1000);
+    const timer = setTimeout(() => void runRemision(true), Math.max(0, waitUntil - Date.now()) + WAIT_MARGIN_MS);
     return () => clearTimeout(timer);
   }, [waitUntil, remision?.pending]);
 
   /** F3: `verifactu_submission_list`. Si el comando aún no existe, solo se ve el envío de esta sesión. */
   async function loadSubmissions() {
-    try {
-      setSubmissions(await invoke<VerifactuSubmissionSummary[]>("verifactu_submission_list", { invoiceId: null }));
-      setSubmissionsAvailable(true);
-    } catch (error) {
+    const rows = await quiet(() => invoke<VerifactuSubmissionSummary[]>("verifactu_submission_list", { invoiceId: null }), null, (error) => {
       if (isMissingCommand(error)) setSubmissionsAvailable(false);
+    });
+    if (rows) {
+      setSubmissions(rows);
+      setSubmissionsAvailable(true);
     }
   }
 
@@ -143,16 +148,12 @@ export function useVerifactu(m: Model) {
   /** S1: tras reiniciar, la anulación pendiente se recupera de la base (no se puede volver a exportar). */
   async function recoverPendingAnulacion(invoiceId: string): Promise<SubmissionPackage | null> {
     if (m.invoices.find((item) => item.id === invoiceId)?.status !== "VoidPending") return null;
-    try {
-      const pkg = await invoke<SubmissionPackage | null>("verifactu_pending_anulacion", { invoiceId });
-      if (pkg) {
-        setSubmission(pkg);
-        setExports((current) => [pkg, ...current.filter((item) => item.invoice_id !== invoiceId)]);
-      }
-      return pkg;
-    } catch {
-      return null;
+    const pkg = await quiet(() => invoke<SubmissionPackage | null>("verifactu_pending_anulacion", { invoiceId }), null);
+    if (pkg) {
+      setSubmission(pkg);
+      setExports((current) => [pkg, ...current.filter((item) => item.invoice_id !== invoiceId)]);
     }
+    return pkg;
   }
 
   /** El último XML exportado pasa a ser el que se envía; reinicia comprobación y envío. */
@@ -199,13 +200,10 @@ export function useVerifactu(m: Model) {
   );
 
   /** S1b: códigos del rechazo de la última anulación; `null` si no la hay o si el comando no existe. Otro error sale en el toast. */
-  async function loadAnulacionRejection(invoiceId: string): Promise<AnulacionRejection | null> {
-    try {
-      return await invoke<AnulacionRejection | null>("invoice_anulacion_rejection", { invoiceId });
-    } catch (error) {
+  function loadAnulacionRejection(invoiceId: string): Promise<AnulacionRejection | null> {
+    return quiet(() => invoke<AnulacionRejection | null>("invoice_anulacion_rejection", { invoiceId }), null, (error) => {
       if (!isMissingCommand(error)) toast(errorText(error), "err");
-      return null;
-    }
+    });
   }
 
   /** S1b: desistir de la anulación rechazada; la factura vuelve a Emitida en Rust. */
@@ -269,7 +267,6 @@ export function useVerifactu(m: Model) {
     /** «Reintentar ahora»: la misma vuelta de la cola, lanzada por la persona. */
     retryNow: () => runRemision(false),
     canRetryNow: Boolean(remision?.pending) && !remisionRunning && !passwordMissing,
-    loadSubmissions,
   };
 }
 

@@ -220,6 +220,8 @@ export type AppDefaults = {
   generated_at: string;
   notes: string[];
 };
+/** S3: entorno de envío a la AEAT (y del QR tributario). */
+export type SendingEnvironment = "test" | "production";
 export type AppSettings = {
   export_dir?: string | null;
   default_territory_flags: string[];
@@ -228,10 +230,10 @@ export type AppSettings = {
   /** F3 (ADR-002): dónde se guarda la contraseña del certificado. Por defecto, solo en memoria. */
   certificate_password_mode?: CertificatePasswordMode;
   /** F3: entorno del QR tributario del PDF. */
-  qr_environment?: "test" | "production";
+  qr_environment?: SendingEnvironment;
   /** S3: envío real a la AEAT (apagado por defecto) y entorno de envío. */
   aeat_sending_enabled?: boolean;
-  verifactu_environment?: "test" | "production";
+  verifactu_environment?: SendingEnvironment;
   updated_at: string;
 };
 export type CertificatePasswordMode = "session" | "keychain" | "env";
@@ -310,27 +312,8 @@ export type SubmitPreflight = {
   certificate_expires_at?: string | null;
   certificate_expires_in_days?: number | null;
 };
-/** Respuesta AEAT interpretada por el sidecar y guardada como evidencia. */
-export type VerifactuSubmission = {
-  invoice_id: string;
-  export_id: string;
-  submission_id: string | null;
-  xml_sha256: string;
-  endpoint_name: string;
-  operation: string;
-  status: "accepted" | "accepted_with_errors" | "rejected" | "transport_error";
-  http_status: number | null;
-  csv: string | null;
-  estado_envio: string | null;
-  estado_registro: string | null;
-  codigo_error: string | null;
-  descripcion_error: string | null;
-  tiempo_espera_envio_seconds: number | null;
-  soap_fault: string | null;
-  /** S1: todos los errores de la respuesta (`codigo_error` es el primero). */
-  errores?: AeatError[];
-  external_call_performed: boolean;
-};
+/** Resultado de un envío a la AEAT tal como lo guarda el sidecar. */
+export type SubmissionStatus = "accepted" | "accepted_with_errors" | "rejected" | "transport_error";
 
 /** S4: estado de la cola de remisión (`remision_run`, `remision_status`). */
 export type RemisionStatus = {
@@ -355,7 +338,7 @@ export type VerifactuSubmissionSummary = {
   fiscal_export_id: string;
   endpoint_name: string;
   xml_sha256: string;
-  status: VerifactuSubmission["status"];
+  status: SubmissionStatus;
   csv: string | null;
   estado_envio: string | null;
   estado_registro: string | null;
@@ -379,12 +362,12 @@ export type AnulacionRejection = {
   propose_sin_registro_previo: boolean;
 };
 
-/** Puertos SOAP del WSDL VERI*FACTU (ids técnicos; los nombres visibles están en i18n). */
-/** Tipo de certificado (persona o sello). El entorno se elige aparte (S3). */
+/** Puertos SOAP del WSDL VERI*FACTU (ids técnicos; los nombres visibles están en i18n) por tipo de
+ *  certificado (persona o sello). El entorno se elige aparte (S3). */
 export const VERIFACTU_ENDPOINTS = ["SistemaVerifactuPruebas", "SistemaVerifactuSelloPruebas"] as const;
 
 /** Puerto real según el entorno; espejo de `AppSettings::effective_endpoint` en Rust. */
-export function effectiveEndpoint(name: string, environment: "test" | "production"): string {
+export function effectiveEndpoint(name: string, environment: SendingEnvironment): string {
   const sello = name.includes("Sello");
   if (environment === "production") return sello ? "SistemaVerifactuSello" : "SistemaVerifactu";
   return sello ? "SistemaVerifactuSelloPruebas" : "SistemaVerifactuPruebas";

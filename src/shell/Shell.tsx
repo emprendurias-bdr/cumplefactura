@@ -23,7 +23,8 @@ const typing = (target: EventTarget | null) =>
 export const SEARCH_ID = "cf-buscar-facturas";
 
 function focusSearch() {
-  location.hash = "#/facturas";
+  location.hash = href({ section: "facturas" });
+  // Tras cambiar el hash, la lista de facturas se pinta en el siguiente ciclo: antes no hay buscador.
   setTimeout(() => document.getElementById(SEARCH_ID)?.focus(), 0);
 }
 
@@ -38,9 +39,10 @@ export function Shell({ m, vf, route, children }: { m: Model; vf: Verifactu; rou
       } else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         dispatchEvent(new Event("cf:emitir"));
       } else if (!event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target) && !document.querySelector("dialog[open]")) {
+        // N y / son letras: no se roban mientras se escribe ni con un diálogo abierto.
         if (event.key === "n" || event.key === "N") {
           event.preventDefault();
-          location.hash = "#/facturas/nueva";
+          location.hash = href({ section: "facturas", id: "nueva" });
         } else if (event.key === "/") {
           event.preventDefault();
           focusSearch();
@@ -58,10 +60,10 @@ export function Shell({ m, vf, route, children }: { m: Model; vf: Verifactu; rou
 
   const customerName = (id: string) => m.customers.find((item) => item.id === id)?.display_name ?? "";
   const commands: Command[] = [
-    { id: "nueva", label: t("acciones.nuevaFactura"), hint: "N", hash: "#/facturas/nueva" },
-    { id: "nuevo-cliente", label: t("acciones.nuevoCliente"), hash: "#/clientes/nuevo" },
-    { id: "nuevo-producto", label: t("acciones.nuevoProducto"), hash: "#/productos/nuevo" },
-    { id: "nuevo-presupuesto", label: t("acciones.nuevoPresupuesto"), hash: "#/documentos/presupuestos/nuevo" },
+    { id: "nueva", label: t("acciones.nuevaFactura"), hint: "N", hash: href({ section: "facturas", id: "nueva" }) },
+    { id: "nuevo-cliente", label: t("acciones.nuevoCliente"), hash: href({ section: "clientes", id: "nuevo" }) },
+    { id: "nuevo-producto", label: t("acciones.nuevoProducto"), hash: href({ section: "productos", id: "nuevo" }) },
+    { id: "nuevo-presupuesto", label: t("acciones.nuevoPresupuesto"), hash: href({ section: "documentos", tab: "presupuestos", id: "nuevo" }) },
     ...(["facturas", "documentos", "recurrentes", "clientes", "productos", "verifactu", "ajustes"] as const).map((section) => ({
       id: section,
       label: t(`nav.${section}`),

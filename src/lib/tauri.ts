@@ -13,6 +13,19 @@ export function isMissingCommand(error: unknown): boolean {
   return /command\s+\S+\s+not\s+found|unknown command|not allowed by acl/i.test(rawError(error));
 }
 
+/**
+ * Llama a Rust y, si falla, devuelve `fallback` sin toast. `onError` decide qué hacer con el error
+ * (p. ej. `isMissingCommand` → módulo «todavía no disponible»).
+ */
+export async function quiet<T, F = T>(call: () => Promise<T>, fallback: F, onError?: (error: unknown) => void): Promise<T | F> {
+  try {
+    return await call();
+  } catch (error) {
+    onError?.(error);
+    return fallback;
+  }
+}
+
 /** `codigo:detalle` → { code, detail }; texto libre → { code: "", detail: texto }. */
 export function splitCode(raw: string): { code: string; detail: string } {
   const match = /^([a-z][a-z0-9_]*)(?::(.*))?$/s.exec(raw.trim());

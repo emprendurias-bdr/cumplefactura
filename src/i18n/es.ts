@@ -6,6 +6,7 @@
  * docs/CONTRATOS_NUEVOS_2026-11-03.md) y nunca deja un código técnico solo.
  */
 // Con extensión .ts para que los tests de node (tests/ui) puedan importar este módulo puro.
+import { clockTime } from "../lib/invoiceDate.ts";
 import { formatCents } from "../lib/moneyFormat.ts";
 import { rawError, splitCode } from "../lib/tauri.ts";
 
@@ -151,8 +152,6 @@ export const es = {
 
   "origen.desglose": "De dónde sale el total",
   "origen.calculada": "Calculada",
-  "origen.manual": "Manual",
-  "origen.contabilidad": "Contabilidad",
   "origen.recurrente": "Recurrente",
   "periodo.mes": "{mes} de {anio}",
   "periodo.trimestre": "{n}.º trimestre de {anio}",
@@ -538,10 +537,6 @@ export const es = {
   "tecnico.ruta.json": "Ruta del JSON",
   "tecnico.ruta.csv": "Ruta del CSV",
   "tecnico.ruta.audit": "Ruta de la auditoría",
-  "tecnico.ruta.backup": "Ruta de la copia",
-  "tecnico.ruta.restore": "Copia a restaurar",
-  "tecnico.ruta.xml": "Ruta XML",
-  "tecnico.ruta.cancelXml": "Ruta XML de anulación",
   "tecnico.ultimoCsv": "Último CSV",
   "tecnico.ultimoJson": "Último JSON",
   "tecnico.ultimoPdf": "Último PDF",
@@ -1046,16 +1041,6 @@ export function errorText(error: unknown): string {
   if (ERRORS[code]) return ERRORS[code].replace("{d}", detail);
   if (!code && raw.length < 140 && !/[a-z]_[a-z]/.test(raw)) return raw;
   return `${t("error.generico")} ${t("error.detalle", { d: raw })}`;
-}
-
-/** Hora local «HH:MM:SS» de un instante (ms desde epoch). */
-export function clockTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-}
-
-/** Bloqueos y avisos de la comprobación previa (lista de códigos) → frases. */
-export function blockerText(code: string): string {
-  return errorText(code);
 }
 
 /** Nombre visible de un puerto SOAP; un id desconocido se enseña tal cual. */

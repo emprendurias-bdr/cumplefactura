@@ -24,8 +24,14 @@ export function isoDate(value?: string | null): string {
 
 /** Hora `hh:mm` de una marca de tiempo, para el registro de actividad. */
 export function timeOf(value?: string | null): string {
+  // Se lee la hora escrita por Rust, sin pasar por `Date`: la zona del equipo no la desplaza.
   const match = typeof value === "string" ? /T(\d{2}:\d{2})/.exec(value) : null;
   return match ? match[1] : "";
+}
+
+/** Hora local «HH:MM:SS» de un instante (ms desde epoch). */
+export function clockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 /**
@@ -34,6 +40,7 @@ export function timeOf(value?: string | null): string {
  * cerca de medianoche, la fecha de expedición caería en el día anterior.
  */
 export function localRfc3339(now = new Date()): string {
+  // `trunc`: las horas del desfase salen de `abs / 60`, que no es entero en husos de media hora.
   const pad = (n: number) => String(Math.trunc(n)).padStart(2, "0");
   const offset = -now.getTimezoneOffset();
   const abs = Math.abs(offset);
@@ -50,4 +57,9 @@ export function localRfc3339(now = new Date()): string {
  */
 export function todayIso(now = new Date()): string {
   return localRfc3339(now).slice(0, 10);
+}
+
+/** Ejercicio en curso: el año de `todayIso`, el mismo reloj que la fecha de expedición. */
+export function currentYear(now = new Date()): number {
+  return Number(todayIso(now).slice(0, 4));
 }

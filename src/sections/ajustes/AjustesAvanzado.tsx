@@ -3,13 +3,14 @@
  * «Herramientas técnicas», dónde guarda la app sus datos y las rutas de cada exportación.
  */
 import { t } from "../../i18n/es";
-import type { PathKey } from "../../types";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { Field, Input } from "../../ui/Field";
+import { TechDetails } from "../../ui/TechDetails";
 import type { Ctx } from "../ctx";
+import { PathField } from "../PathField";
 
-const PATHS: { key: PathKey; ext: string[] }[] = [
+const PATHS: { key: "pdf" | "json" | "csv" | "audit"; ext: string[] }[] = [
   { key: "pdf", ext: ["pdf"] },
   { key: "json", ext: ["json"] },
   { key: "csv", ext: ["csv"] },
@@ -30,8 +31,7 @@ export function AjustesAvanzado({ m }: Ctx) {
           </Button>
         </div>
       </Card>
-      <details className="cf-tech bdr-card">
-        <summary className="bdr-h2">{t("tecnico.titulo")}</summary>
+      <TechDetails>
         <div className="cf-form-grid">
           <Field label={t("tecnico.datosApp")}>
             <Input mono value={m.appDefaults?.app_data_dir ?? ""} readOnly />
@@ -40,12 +40,7 @@ export function AjustesAvanzado({ m }: Ctx) {
             <Input mono value={m.exportDir} readOnly />
           </Field>
           {PATHS.map(({ key, ext }) => (
-            <Field key={key} label={t(`tecnico.ruta.${key}`)}>
-              <span className="cf-row">
-                <Input mono value={m.paths[key]} readOnly aria-label={t(`tecnico.ruta.${key}`)} />
-                <Button size="sm" icon="folderOpen" onClick={() => void m.pickSavePath(t(`tecnico.ruta.${key}`), key, ext)}>{t("comun.elegir")}</Button>
-              </span>
-            </Field>
+            <PathField key={key} m={m} label={t(`tecnico.ruta.${key}`)} path={key} ext={ext} />
           ))}
         </div>
         <dl className="cf-dl cf-dl--mono">
@@ -58,7 +53,7 @@ export function AjustesAvanzado({ m }: Ctx) {
           <dt>{t("tecnico.notas")}</dt>
           <dd>{m.appDefaults?.notes.join(" · ") || "—"}</dd>
         </dl>
-      </details>
+      </TechDetails>
     </>
   );
 }

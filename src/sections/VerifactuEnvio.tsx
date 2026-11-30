@@ -7,7 +7,8 @@
  * AEAT de la factura elegida (aceptada con CSV, con errores, rechazada o «Sin confirmar»).
  * Si la AEAT pidió esperar, el motivo dice a qué hora sale el siguiente.
  */
-import { blockerText, clockTime, envLabel, t } from "../i18n/es";
+import { envLabel, errorText, t } from "../i18n/es";
+import { clockTime } from "../lib/invoiceDate";
 import { invoiceNumber } from "../lib/numberProposal";
 import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
@@ -79,11 +80,11 @@ export function VerifactuEnvio({ m, vf }: Ctx) {
         pre.status === "ready" ? (
           <Callout tone="ok" live title={t("envio.listoTitulo")}>
             {t("envio.listo", { entorno: envLabel(pre.endpoint_name) })}
-            {pre.warnings.length ? <> {pre.warnings.map(blockerText).join(" ")}</> : null}
+            {pre.warnings.length ? <> {pre.warnings.map(errorText).join(" ")}</> : null}
           </Callout>
         ) : (
           <Callout tone="err" live title={t("envio.bloqueadoTitulo")}>
-            {pre.blockers.map(blockerText).join(" ")}
+            {pre.blockers.map(errorText).join(" ")}
           </Callout>
         )
       ) : null}

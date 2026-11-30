@@ -3,9 +3,9 @@
  * ajustes y copias. Las pantallas solo pintan lo que devuelve este hook; aquí (y en los otros
  * hooks de dominio: useVerifactu, useDocuments, useRecurring) viven las llamadas a Rust.
  *
- * Patrón: `action(mensajeOk, llamada, alTerminar)` devuelve un manejador que llama a Rust, avisa
- * con un toast (ok con `mensajeOk`, error traducido por `errorText`) y ejecuta `alTerminar`.
- * Así no se repite try/catch en cada botón. Nada se guarda en localStorage salvo apariencia.
+ * Patrón: `action(mensajeOk, llamada, alTerminar)` (`lib/action.ts`) devuelve un manejador que llama
+ * a Rust, avisa con un toast y ejecuta `alTerminar`. Nada se guarda en localStorage salvo apariencia.
+ * Las exportaciones y copias viven en `useExports`, compuesto aquí: las pantallas las ven en `m`.
  *
  * Editor (R2): un borrador se abre con `invoice_get` (también los de recurrentes y conversiones) y
  * se guarda con `invoice_draft_update`. Editar marca `dirty`: emitir exige el borrador guardado sin
@@ -14,12 +14,15 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { errorText, t } from "./i18n/es";
+import { action, need } from "./lib/action";
+import { demoForms } from "./lib/demo";
 import {
+  ABONO,
   companyToForm,
   customerToForm,
-  editorTotals,
+  DEFAULT_INVOICE_SERIES,
   emptyCompanyForm,
   emptyCustomerForm,
   emptyFilterForm,
@@ -38,20 +41,17 @@ import {
   productToInvoiceLine,
   resolvedSeriesCode,
 } from "./lib/format";
-import { localRfc3339 } from "./lib/invoiceDate";
-import { invoiceNumber, numberProposal } from "./lib/numberProposal";
+import { currentYear, localRfc3339 } from "./lib/invoiceDate";
+import { invoiceNumber, numberProposal, preferredSeries } from "./lib/numberProposal";
 import type {
   AppDefaults,
   AppSettings,
   AuditSummary,
-  BackupRestoreResult,
-  BackupResult,
   CertificatePasswordMode,
   Company,
   CompanyForm,
   Customer,
   CustomerForm,
-  ExportResult,
   FiscalChainVerification,
   FiscalRecordSummary,
   Invoice,
@@ -66,50 +66,28 @@ import type {
   Product,
   ProductForm,
   RectificationAdvice,
+  SendingEnvironment,
   SeriesForm,
 } from "./types";
 import { effectiveEndpoint } from "./types";
 import { toast } from "./ui/Toast";
+import { useExports } from "./useExports";
 
 type Pages = { invoice: number; audit: number; fiscal: number };
 
-/** Lanza un error con `message` si falta `value`; el toast lo muestra. */
-export function need<T>(value: T | null | undefined, message: string): T {
-  if (value === null || value === undefined) throw new Error(message);
-  return value;
+/** Setter de un campo de un formulario guardado en estado. */
+function patcher<F>(set: Dispatch<SetStateAction<F>>) {
+  return <K extends keyof F>(field: K, value: F[K]) => set((current) => ({ ...current, [field]: value }));
 }
 
-/** Llama, avisa con toast y relanza; compartido por los hooks de dominio. */
-export async function run<T>(call: () => Promise<T>, done?: string | null): Promise<T> {
-  try {
-    const result = await call();
-    if (done) toast(done, "ok");
-    return result;
-  } catch (error) {
-    toast(errorText(error), "err");
-    throw error;
+/** Elige la fila `id` y carga su formulario; `undefined` si ya no está en la lista. */
+function pickRow<T extends { id: string }, F>(rows: T[], id: string, set: (row: T) => void, setForm: (form: F) => void, toForm: (row: T) => F) {
+  const found = rows.find((item) => item.id === id);
+  if (found) {
+    set(found);
+    setForm(toForm(found));
   }
-}
-
-/** Manejador de formulario: `run` + `onDone`; el error ya quedó en el toast. */
-export function action<A extends unknown[], T>(
-  done: string | null,
-  call: (...args: A) => Promise<T>,
-  onDone?: (result: T) => void | Promise<void>,
-) {
-  // Como manejador de formulario recibe el evento (se ignora); si no, los argumentos de `call`.
-  return async (...args: A | [FormEvent]) => {
-    const first = args[0];
-    const isEvent = Boolean(first && typeof first === "object" && "preventDefault" in first);
-    if (isEvent) (first as FormEvent).preventDefault();
-    try {
-      const result = await run(() => call(...((isEvent ? [] : args) as A)), done);
-      await onDone?.(result);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  return found;
 }
 
 export function useCumpleFactura() {
@@ -142,8 +120,8 @@ export function useCumpleFactura() {
   const [selectedSeries, setSelectedSeries] = useState<InvoiceSeriesConfig | null>(null);
   const [seriesForm, setSeriesForm] = useState<SeriesForm>({
     label: "General",
-    series_code: "A",
-    fiscal_year: new Date().getFullYear(),
+    series_code: DEFAULT_INVOICE_SERIES,
+    fiscal_year: currentYear(),
     include_year: false,
     separator: "-",
     padding: 3,
@@ -175,22 +153,13 @@ export function useCumpleFactura() {
   const [aeatSendingEnabled, setAeatSendingEnabled] = useState(false);
   const [paths, setPaths] = useState<Record<PathKey, string>>(exportPaths(""));
 
-  // Resultados de exportaciones y copias
-  const [backup, setBackup] = useState<BackupResult | null>(null);
-  const [restore, setRestore] = useState<BackupRestoreResult | null>(null);
-  const [pdfResult, setPdfResult] = useState<string | null>(null);
-  const [jsonResult, setJsonResult] = useState<ExportResult | null>(null);
-  const [csvResult, setCsvResult] = useState<ExportResult | null>(null);
-  const [auditExportResult, setAuditExportResult] = useState<ExportResult | null>(null);
-
   // Derivados
   const invoiceLinesReady = invoiceLines.length > 0 && invoiceLines.every(isInvoiceLineReady);
-  const invoiceTotals = useMemo(() => editorTotals(invoiceLines), [invoiceLines]);
   const pricePending = pendingPriceLines(invoiceLines);
   const canDraft = Boolean(company && customer && invoiceLinesReady);
   const canIssue = Boolean(draft && !dirty && invoiceLinesReady && pricePending === 0);
-  const fiscalYear = seriesForm.fiscal_year || new Date().getFullYear();
-  const activeSeries = selectedSeries?.resolved_series ?? company?.default_series ?? "A";
+  const fiscalYear = seriesForm.fiscal_year || currentYear();
+  const activeSeries = selectedSeries?.resolved_series ?? company?.default_series ?? DEFAULT_INVOICE_SERIES;
   const proposedNumber = numberProposal(numberPreview, { companyId: company?.id, series: activeSeries, fiscalYear });
   const onboardingSteps = [
     { key: "empresa", ok: Boolean(company) },
@@ -204,26 +173,14 @@ export function useCumpleFactura() {
     void loadDefaults();
   }, []);
 
-  useEffect(() => {
-    if (company) {
-      void loadSeries(company);
-      void loadProducts(company.id);
-    } else {
-      setProducts([]);
-    }
-  }, [company?.id]);
-
   /* --- Formularios y diálogos nativos --- */
 
-  const updateCompanyForm = (field: keyof CompanyForm, value: string) => setCompanyForm((current) => ({ ...current, [field]: value }));
-  const updateCustomerForm = (field: keyof CustomerForm, value: string) => setCustomerForm((current) => ({ ...current, [field]: value }));
-  const updateProductForm = <K extends keyof ProductForm>(field: K, value: ProductForm[K]) =>
-    setProductForm((current) => ({ ...current, [field]: value }));
-  const updateSeriesForm = <K extends keyof SeriesForm>(field: K, value: SeriesForm[K]) =>
-    setSeriesForm((current) => ({ ...current, [field]: value }));
+  const updateCompanyForm: (field: keyof CompanyForm, value: string) => void = patcher(setCompanyForm);
+  const updateCustomerForm: (field: keyof CustomerForm, value: string) => void = patcher(setCustomerForm);
+  const updateProductForm = patcher(setProductForm);
+  const updateSeriesForm = patcher(setSeriesForm);
   const applySeriesPreset = (preset: Partial<SeriesForm>) => setSeriesForm((current) => ({ ...current, ...preset }));
-  const updateFilter = (field: keyof InvoiceFilterForm, value: string) => setFilters((current) => ({ ...current, [field]: value }));
-  const setPath = (key: PathKey, value: string) => setPaths((current) => ({ ...current, [key]: value }));
+  const setPath: (key: PathKey, value: string) => void = patcher(setPaths);
 
   function applyExportDir(dir: string) {
     if (!dir.trim()) return;
@@ -248,20 +205,6 @@ export function useCumpleFactura() {
     if (typeof selected === "string") setPath(key, selected);
   }
 
-  async function pickRestoreFile() {
-    const selected = await openDialog({
-      title: t("dialogo.copia"),
-      defaultPath: paths.restore || exportDir || appDefaults?.export_dir,
-      multiple: false,
-      directory: false,
-      filters: [{ name: t("dialogo.filtroCopia"), extensions: ["sqlite", "sqlite3", "db"] }],
-    });
-    if (typeof selected === "string") {
-      setPath("restore", selected);
-      setRestore(null);
-    }
-  }
-
   function toggleTerritoryFlag(flag: string, checked: boolean) {
     setDefaultTerritoryFlags((current) => {
       const next = checked ? [...new Set([...current, flag])] : current.filter((item) => item !== flag);
@@ -282,7 +225,7 @@ export function useCumpleFactura() {
     setDirty(true);
   }
 
-  /** Editor en blanco (al salir de un borrador abierto con «Editar»). */
+  /** Editor en blanco (al salir de un borrador abierto con «Editar» y tras emitir). */
   function newInvoice() {
     setDraft(null);
     setDirty(false);
@@ -298,6 +241,7 @@ export function useCumpleFactura() {
   function newCompanyForm() {
     setCompany(null);
     setCompanyForm(emptyCompanyForm());
+    setProducts([]);
     resetInvoiceFlow();
   }
 
@@ -313,65 +257,27 @@ export function useCumpleFactura() {
 
   /** Rellena los formularios con datos de ejemplo (no guarda nada hasta que pulses Guardar). Solo en desarrollo (D4). */
   function fillDemoData() {
-    const stamp = String(Date.now() % 100_000_000).padStart(8, "0");
-    // NIF ficticios con su letra de control (Rust la comprueba).
-    const dniLetter = (digits: string) => "TRWAGMYFPDXBNJZSQVHLCKE"[Number(digits) % 23];
+    const demo = demoForms(resolvedSeriesCode(seriesForm.series_code, fiscalYear, seriesForm.include_year));
     setDemoSeedEnabled(true);
-    setCompanyForm({
-      legal_name: "Demo CumpleFactura SL",
-      tax_id: `${stamp}${dniLetter(stamp)}`,
-      address: "Calle Fiscal 1",
-      postal_code: "28001",
-      municipality: "Madrid",
-      province: "Madrid",
-      country_code: "ES",
-      default_series: resolvedSeriesCode(seriesForm.series_code, fiscalYear, seriesForm.include_year),
-    });
-    setCustomerForm({
-      display_name: "Cliente Demo",
-      tax_id: `${stamp.slice(1)}1${dniLetter(`${stamp.slice(1)}1`)}`,
-      kind: "Business",
-      address: "Calle Cliente 2",
-      postal_code: "28002",
-      municipality: "Madrid",
-      province: "Madrid",
-      country_code: "ES",
-      id_type: "",
-    });
-    setProductForm({
-      sku: "SVC-DEMO",
-      name: "Servicio mensual",
-      description: "Servicio mensual de mantenimiento",
-      kind: "Service",
-      unit_price_euros: "250",
-      tax_rate_percent: "21",
-      withholding_rate_percent: "15",
-      discount_rate_percent: "10",
-      active: true,
-    });
+    setCompanyForm(demo.company);
+    setCustomerForm(demo.customer);
+    setProductForm(demo.product);
   }
 
   function selectCompany(companyId: string) {
-    const selected = companies.find((item) => item.id === companyId);
+    const selected = pickRow(companies, companyId, setCompany, setCompanyForm, companyToForm);
     if (!selected) return;
-    setCompany(selected);
-    setCompanyForm(companyToForm(selected));
     resetInvoiceFlow();
+    void loadSeries(selected);
+    void loadProducts(selected.id);
   }
 
   function selectCustomer(customerId: string) {
-    const selected = customers.find((item) => item.id === customerId);
-    if (!selected) return;
-    setCustomer(selected);
-    setCustomerForm(customerToForm(selected));
-    touch();
+    if (pickRow(customers, customerId, setCustomer, setCustomerForm, customerToForm)) touch();
   }
 
   function selectProduct(productId: string) {
-    const selected = products.find((item) => item.id === productId);
-    if (!selected) return;
-    setProduct(selected);
-    setProductForm(productToForm(selected));
+    pickRow(products, productId, setProduct, setProductForm, productToForm);
   }
 
   /* --- Editor de factura --- */
@@ -390,11 +296,7 @@ export function useCumpleFactura() {
 
   /** Pone en el editor un borrador guardado (de esta pantalla, de un recurrente o de una conversión). */
   function openDraft(invoice: InvoiceDetail) {
-    const client = customers.find((item) => item.id === invoice.customer_id);
-    if (client) {
-      setCustomer(client);
-      setCustomerForm(customerToForm(client));
-    }
+    pickRow(customers, invoice.customer_id ?? "", setCustomer, setCustomerForm, customerToForm);
     const series = seriesConfigs.find((item) => item.resolved_series === invoice.series);
     if (series) setSelectedSeries(series);
     setInvoiceLines(invoiceToLines(invoice));
@@ -462,6 +364,7 @@ export function useCumpleFactura() {
       draftId,
       input: {
         draft: draftData,
+        // El contrato exige el campo, pero Rust lo sustituye por el que reserva en la misma transacción.
         number: nextNumber,
         issued_at: localRfc3339(),
         actor: "local-user",
@@ -473,16 +376,16 @@ export function useCumpleFactura() {
   /** Tras emitir, el editor queda limpio: el mismo borrador no se puede volver a emitir. */
   async function afterIssue(result: IssuedInvoice) {
     setIssued(result);
-    setDraft(null);
-    setDirty(false);
-    setNotesState("");
-    setInvoiceLines([newInvoiceLine()]);
+    newInvoice();
+    // Se adelanta ya: la vista previa de Rust llega después, con `refreshData`.
     setNextNumber((result.invoice.number ?? nextNumber) + 1);
     await refreshData();
   }
 
   /* --- Datos desde SQLite --- */
 
+  // Filtros y página van por parámetro: quien llama acaba de cambiarlos con setState y este render
+  // aún ve los anteriores.
   async function refreshData(filterForm = filters, pageState = pages) {
     setLoading(true);
     try {
@@ -510,10 +413,11 @@ export function useCumpleFactura() {
       setCustomer(selectedCustomer);
       if (selectedCompany) setCompanyForm(companyToForm(selectedCompany));
       if (selectedCustomer) setCustomerForm(customerToForm(selectedCustomer));
+      // Única carga de series y productos tras leer las empresas (al elegir otra la hace selectCompany).
       if (selectedCompany) {
         await loadSeries(selectedCompany);
         await loadProducts(selectedCompany.id);
-      }
+      } else setProducts([]);
     } catch (error) {
       setLoadError(errorText(error));
     } finally {
@@ -551,7 +455,7 @@ export function useCumpleFactura() {
   async function loadSeries(targetCompany: Company) {
     const rows = await invoke<InvoiceSeriesConfig[]>("company_series_list", { companyId: targetCompany.id, fiscalYear });
     setSeriesConfigs(rows);
-    const preferred = rows.find((item) => item.id === selectedSeries?.id) ?? rows.find((item) => item.is_default) ?? rows[0] ?? null;
+    const preferred = preferredSeries(rows, selectedSeries?.id);
     setSelectedSeries(preferred);
     if (preferred) {
       setSeriesForm({
@@ -595,6 +499,8 @@ export function useCumpleFactura() {
     }
   }
 
+  const exportsModel = useExports({ company, paths, setPath, exportDir, appDefaults, refreshData });
+
   /* --- Acciones con Rust --- */
 
   const verifyFiscalChain = action(t("ok.cadena"), () => invoke<FiscalChainVerification>("fiscal_chain_verify"), setFiscalChain);
@@ -606,10 +512,9 @@ export function useCumpleFactura() {
         input: { company_id: need(company, t("error.sinEmpresa")).id, ...seriesForm, fiscal_year: fiscalYear, is_default: true },
       }),
     async (config) => {
-      const updatedCompany = { ...need(company, t("error.sinEmpresa")), default_series: config.resolved_series };
-      setCompany(updatedCompany);
+      setCompany({ ...need(company, t("error.sinEmpresa")), default_series: config.resolved_series });
       setSelectedSeries(config);
-      await loadSeries(updatedCompany);
+      // refreshData relee la empresa y recarga sus series y la vista previa del número.
       await refreshData();
     },
   );
@@ -711,7 +616,7 @@ export function useCumpleFactura() {
     },
   );
 
-  /** Rectificativa parcial enlazada a `sourceId` (abono fijo heredado de la versión anterior). */
+  /** Rectificativa parcial enlazada a `sourceId` con el abono fijo `ABONO` (lib/format.ts). */
   const issueRectifyingInvoice = action(
     null,
     (sourceId: string) => {
@@ -719,7 +624,8 @@ export function useCumpleFactura() {
       return issueWith({
         company_id: source.company_id,
         customer_id: source.customer_id,
-        fiscal_year: new Date().getFullYear(),
+        // Ejercicio de hoy: la rectificativa se expide ahora, no en el año de la factura que corrige.
+        fiscal_year: currentYear(),
         series: source.series,
         number: null,
         kind: "Rectifying",
@@ -731,62 +637,15 @@ export function useCumpleFactura() {
           {
             description: t("rectificativa.lineaParcial", { n: invoiceNumber(source) ?? source.series }),
             quantity: 1,
-            unit_price_cents: -1000,
+            unit_price_cents: ABONO.unit_price_cents,
             discount_rate_basis_points: null,
-            tax_rate_basis_points: 2100,
+            tax_rate_basis_points: ABONO.tax_rate_basis_points,
             withholding_rate_basis_points: null,
           },
         ],
       });
     },
     afterIssue,
-  );
-
-  const exportBackup = action(t("ok.copia"), () => invoke<BackupResult>("backup_export", { targetPath: paths.backup }), setBackup);
-  /** F3: `confirm = false` solo valida; `true` restaura con copia previa y vuelta atrás si falla. */
-  const restoreBackup = action(
-    null,
-    (confirm: boolean) => invoke<BackupRestoreResult>("backup_restore", { sourcePath: paths.restore, confirm }),
-    async (result) => {
-      setRestore(result);
-      if (result.status === "restored") await refreshData();
-    },
-  );
-  const exportPdf = action(
-    t("ok.pdf"),
-    (invoiceId: string) => invoke<string>("invoice_export_pdf", { invoiceId, targetPath: paths.pdf }),
-    setPdfResult,
-  );
-  const exportJson = action(
-    t("ok.json"),
-    (invoiceId: string) => invoke<ExportResult>("invoice_export_json", { invoiceId, targetPath: paths.json }),
-    setJsonResult,
-  );
-  const exportCsv = action(t("ok.csv"), () => invoke<ExportResult>("invoice_export_csv", { filters: null, targetPath: paths.csv }), setCsvResult);
-  /** X1: libro registro de expedidas de la empresa activa entre `from` y `to` (ISO); con
-   *  `includeVoid`, las anuladas salen a cero y se añade la columna `estado`. Ruta con el
-   *  diálogo nativo; si se cancela no hace nada. Rust no sobrescribe un fichero existente. */
-  const exportLibroExpedidas = action(
-    null,
-    async (from: string, to: string, includeVoid = false) => {
-      const companyId = need(company?.id, t("error.sinEmpresa"));
-      const targetPath = await saveDialog({
-        title: t("libro.titulo"),
-        defaultPath: exportDir || appDefaults?.export_dir,
-        filters: [{ name: "CSV", extensions: ["csv"] }],
-        canCreateDirectories: true,
-      });
-      if (typeof targetPath !== "string") return null;
-      return invoke<ExportResult>("libro_expedidas_export", { companyId, from, to, targetPath, includeVoid });
-    },
-    (result) => {
-      if (result) toast(t("ok.libro", { ruta: result.target_path }), "ok");
-    },
-  );
-  const exportFiscalAudit = action(
-    t("ok.auditoria"),
-    () => invoke<ExportResult>("fiscal_audit_export", { filters: null, targetPath: paths.audit }),
-    setAuditExportResult,
   );
 
   /** Entorno de envío guardado (S3): lo que muestran Verifactu y el chip, no el formulario. */
@@ -800,6 +659,7 @@ export function useCumpleFactura() {
   const settingsInput = (complete?: boolean) => ({
     export_dir: exportDir,
     default_territory_flags: defaultTerritoryFlags,
+    // Ya completado no vuelve a false: quitar un paso en Ajustes no devuelve al primer arranque.
     onboarding_completed: complete === true ? onboardingReady : (appSettings?.onboarding_completed ?? false) || onboardingReady,
     verifactu_endpoint_name: endpointName,
     certificate_password_mode: passwordMode,
@@ -818,7 +678,7 @@ export function useCumpleFactura() {
   /** Cambia el entorno de envío y guarda. Producción solo llega aquí desde el diálogo de confirmación. */
   const setSendingEnvironment = action(
     t("ok.entorno"),
-    (environment: "test" | "production") =>
+    (environment: SendingEnvironment) =>
       invoke<AppSettings>("app_settings_update", {
         input: { ...settingsInput(), verifactu_environment: environment, production_confirmed: environment === "production" },
       }),
@@ -849,7 +709,6 @@ export function useCumpleFactura() {
     selectedSeries,
     seriesForm,
     invoiceLines,
-    invoiceTotals,
     pricePending,
     notes,
     setNotes,
@@ -858,7 +717,6 @@ export function useCumpleFactura() {
     detailLoading,
     draft,
     issued,
-    numberPreview,
     proposedNumber,
     activeSeries,
     fiscalYear,
@@ -885,12 +743,6 @@ export function useCumpleFactura() {
     sendingEnabled,
     sendingEndpoint: effectiveEndpoint(endpointName, sendingEnvironment),
     paths,
-    backup,
-    restore,
-    pdfResult,
-    jsonResult,
-    csvResult,
-    auditExportResult,
     canDraft,
     canIssue,
     onboardingReady,
@@ -930,22 +782,15 @@ export function useCumpleFactura() {
     issueInvoice,
     issueRectifyingInvoice,
     adviseRectification,
-    updateFilter,
     setFilters,
     clearInvoiceFilters,
     searchInvoices,
     changePage,
     refreshData,
     verifyFiscalChain,
-    exportFiscalAudit,
     pickSavePath,
-    pickRestoreFile,
-    exportBackup,
-    restoreBackup,
-    exportPdf,
-    exportJson,
-    exportCsv,
-    exportLibroExpedidas,
+    // Se aplanan en m: las pantallas y verify-ui-contract solo conocen los prefijos m/vf/docs/rec.
+    ...exportsModel,
   };
 }
 

@@ -46,7 +46,7 @@ export function AjustesFiscalidad({ m }: Ctx) {
         }}
         onCancel={() => setAskProduction(false)}
       />
-      <form className="cf-form-grid" onSubmit={(e) => { e.preventDefault(); void m.saveSettings(); }}>
+      <form className="cf-form-grid" onSubmit={m.saveSettings}>
         <FiscalFields m={m} />
         <div className="cf-wide">
           <Checkbox label={t("fiscal.envioReal")} checked={m.aeatSendingEnabled} onChange={(e) => m.setAeatSendingEnabled(e.target.checked)} />

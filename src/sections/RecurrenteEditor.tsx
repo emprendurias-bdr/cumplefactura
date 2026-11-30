@@ -10,7 +10,7 @@ import { lineToInput } from "../lib/format";
 import { isoDate, todayIso } from "../lib/invoiceDate";
 import { formatCents } from "../lib/moneyFormat";
 import { isValidDay, periodLabel } from "../lib/periods";
-import { isNew } from "../lib/routes";
+import { href, isNew } from "../lib/routes";
 import { go } from "../shell/useRoute";
 import type { Frequency, RecurringInput, RecurringRun } from "../types";
 import { Button } from "../ui/Button";
@@ -20,6 +20,7 @@ import { DateInput, Field, Input, Select } from "../ui/Field";
 import { EmptyState } from "../ui/EmptyState";
 import { Hero } from "../ui/Hero";
 import type { Ctx } from "./ctx";
+import { CustomerSelect } from "./CustomerSelect";
 import { LinesEditor, useLines } from "./LinesEditor";
 
 const FREQUENCIES: Frequency[] = ["monthly", "quarterly", "yearly"];
@@ -57,6 +58,7 @@ export function RecurrenteEditor({ m, rec, route }: Ctx) {
     : null;
   const ready = Boolean(input && input.label && input.customer_id && isValidDay(day));
 
+  // Vista previa 400 ms después de la última tecla; la clave es el contenido, no el objeto nuevo de cada render.
   useEffect(() => {
     if (!ready || !input) return setRuns([]);
     const timer = setTimeout(() => void rec.preview(existing?.id ?? null, input, 3).then(setRuns), 400);
@@ -71,9 +73,9 @@ export function RecurrenteEditor({ m, rec, route }: Ctx) {
       <Hero
         label={`${t("nav.recurrentes")} · ${existing ? t("recurrentes.editar") : t("recurrentes.nueva")}`}
         title={label || t("recurrentes.sinNombre")}
-        secondary={<a className="bdr-btn bdr-btn--ghost" href="#/recurrentes">{t("comun.cancelar")}</a>}
+        secondary={<a className="bdr-btn bdr-btn--ghost" href={href({ section: "recurrentes" })}>{t("comun.cancelar")}</a>}
         primary={
-          <Button variant="primary" disabled={!ready} reason={ready ? null : t("recurrentes.motivo")} onClick={async () => { if (input && (await rec.save(input))) go("#/recurrentes"); }}>
+          <Button variant="primary" disabled={!ready} reason={ready ? null : t("recurrentes.motivo")} onClick={async () => { if (input && (await rec.save(input))) go(href({ section: "recurrentes" })); }}>
             {t("recurrentes.guardar")}
           </Button>
         }
@@ -84,12 +86,7 @@ export function RecurrenteEditor({ m, rec, route }: Ctx) {
           <Field label={t("recurrentes.nombre")}>
             <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("recurrentes.nombreEjemplo")} />
           </Field>
-          <Field label={t("facturas.cliente")}>
-            <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-              <option value="">{t("editor.sinCliente")}</option>
-              {m.customers.map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}
-            </Select>
-          </Field>
+          <CustomerSelect customers={m.customers} value={customerId} onChange={setCustomerId} />
           <Field label={t("editor.serieFactura")}>
             <Select value={series} onChange={(e) => setSeries(e.target.value)}>
               {[...new Set([series, ...m.seriesConfigs.map((item) => item.resolved_series)])].map((code) => <option key={code} value={code}>{code}</option>)}

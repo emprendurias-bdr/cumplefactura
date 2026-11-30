@@ -10,7 +10,7 @@ import { invoiceDate, timeOf } from "../lib/invoiceDate";
 
 export type Activity = { id: string; when: string | null; what: string; who?: string; type: string; reason?: string | null };
 
-export function ActivityLog({ items, label, empty }: { items: Activity[]; label: string; empty?: string }) {
+export function ActivityLog({ items, label }: { items: Activity[]; label: string }) {
   const [type, setType] = useState("");
   const types = [...new Set(items.map((item) => item.type))];
   const shown = items
@@ -33,7 +33,7 @@ export function ActivityLog({ items, label, empty }: { items: Activity[]; label:
         </label>
       ) : null}
       {shown.length === 0 ? (
-        <p className="bdr-muted bdr-small">{empty ?? t("actividad.vacia")}</p>
+        <p className="bdr-muted bdr-small">{t("actividad.vacia")}</p>
       ) : (
         <ul className="bdr-log">
           {shown.map((item) => (

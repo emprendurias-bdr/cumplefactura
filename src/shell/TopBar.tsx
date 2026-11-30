@@ -7,10 +7,12 @@
  */
 import { Icon } from "../components/Icon";
 import { t } from "../i18n/es";
+import { href } from "../lib/routes";
 import { AppearancePanel } from "../ui/AppearancePanel";
 import { ContextSelect } from "../ui/ContextSelect";
 import type { Model } from "../useCumpleFactura";
 import type { Verifactu } from "../useVerifactu";
+import { Brand } from "./Brand";
 import { ChainChip } from "./ChainChip";
 import { RemisionChip } from "./RemisionChip";
 import { SendingChip } from "./SendingChip";
@@ -19,14 +21,7 @@ export function TopBar({ m, vf, onSearch }: { m: Model; vf: Verifactu; onSearch:
   const initial = m.company?.legal_name.trim()[0]?.toUpperCase();
   return (
     <header className="bdr-top">
-      <a className="bdr-brand" href="#/facturas" aria-label={t("app.inicio")}>
-        BDR<span>.</span>
-      </a>
-      <span className="bdr-sep" />
-      <span className="bdr-appicon" aria-hidden="true">
-        <Icon name="receipt" size={15} />
-      </span>
-      <span className="bdr-appname">CumpleFactura</span>
+      <Brand home={href({ section: "facturas" })} />
       <ContextSelect
         label={t("contexto.empresa")}
         value={m.company?.id ?? ""}

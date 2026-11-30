@@ -43,6 +43,7 @@ pub fn serve<B: Backend>(listener: TcpListener, config: &SidecarConfig, backend:
 
 fn handle_connection<B: Backend>(mut stream: TcpStream, config: &SidecarConfig, backend: &B) {
     if !stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback()) {
+        // Se cierra sin responder: a un par que no es loopback no se le da ni un código de error.
         return;
     }
     let _ = stream.set_read_timeout(Some(REQUEST_READ_TIMEOUT));
@@ -120,21 +121,13 @@ fn parse<T: DeserializeOwned>(request: &HttpMessage) -> Result<T, (u16, Vec<u8>)
     serde_json::from_slice(&request.body).map_err(|err| {
         (
             400,
-            to_json(&ErrorResponse {
-                error: "bad_request".to_string(),
-                detail: Some(err.to_string()),
-                external_call_performed: false,
-            }),
+            to_json(&ErrorResponse::new("bad_request").with_detail(err.to_string())),
         )
     })
 }
 
 fn error_body(code: &str) -> Vec<u8> {
-    to_json(&ErrorResponse {
-        error: code.to_string(),
-        detail: None,
-        external_call_performed: false,
-    })
+    to_json(&ErrorResponse::new(code))
 }
 
 fn to_json<T: Serialize>(value: &T) -> Vec<u8> {
@@ -144,20 +137,9 @@ fn to_json<T: Serialize>(value: &T) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handlers::tests::{FakeBackend, REGISTRO};
+    use crate::handlers::tests::{config, FakeBackend, REGISTRO, SECRET};
     use fiscal_contract::hmac_sha256_hex;
     use serde_json::{json, Value};
-
-    const SECRET: [u8; 32] = [9; 32];
-
-    fn config() -> SidecarConfig {
-        SidecarConfig {
-            shared_secret: SECRET.to_vec(),
-            allow_aeat: false,
-            allow_production: false,
-            vault_dir: None,
-        }
-    }
 
     fn request(method: &str, path: &str, body: &[u8], signature: Option<String>) -> HttpMessage {
         let mut headers = vec![("content-length".to_string(), body.len().to_string())];
@@ -176,7 +158,7 @@ mod tests {
         let signature = sign.then(|| hmac_sha256_hex(&SECRET, &body));
         let (status, out) = route(
             &request(method, path, &body, signature),
-            &config(),
+            &config(false, false),
             &FakeBackend::answering(200, ""),
         );
         (status, serde_json::from_slice(&out).unwrap())
@@ -202,7 +184,7 @@ mod tests {
         let wrong = hmac_sha256_hex(b"otro-secreto", &body);
         let (status, _) = route(
             &request("POST", PATH_SUBMIT_PREFLIGHT, &body, Some(wrong)),
-            &config(),
+            &config(false, false),
             &FakeBackend::answering(200, ""),
         );
         assert_eq!(status, 401);

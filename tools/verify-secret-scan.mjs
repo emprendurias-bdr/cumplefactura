@@ -1,7 +1,14 @@
-// Secret scan: fail gate if credentials/keys appear in tracked sources.
+// Escaneo de secretos (paso secret_scan del gate; también en CI).
+//
+// Qué comprueba: que en el árbol del repo (sin .git, node_modules, dist, target, .tauri,
+//   .vite) no hay ficheros .p12/.pfx/.key/.pem ni .env(.local/.production/.development), ni contenido con forma de clave
+//   privada, token o asignación SECRET/TOKEN/PASSWORD. La evidencia solo guarda regla y ruta,
+//   nunca el valor (latest-secret-scan.json/.md). Falla (exit 1) con cualquier hallazgo.
+// Cómo se ejecuta: `npm run validate:secret-scan`.
+// Variables de entorno: ninguna.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
-import { root, sha256, writeEvidence } from "./lib.mjs";
+import { bullets, evidenceMarkdown, finish, root, sha256, writeEvidence } from "./lib.mjs";
 
 const excludedDirs = new Set([
   ".git",
@@ -59,6 +66,7 @@ for (const file of files) {
     continue;
   }
 
+  // Más de 2 MB: binarios o capturas; leerlos entero no aporta y ralentiza el gate.
   if (stat.size > 2_000_000) {
     continue;
   }
@@ -91,34 +99,20 @@ const result = {
   ],
 };
 
-const md = [
-  "# CumpleFactura secret scan",
-  "",
-  `- Generated: ${result.generated_at}`,
-  `- Status: ${result.status}`,
-  `- Files scanned: ${result.files_scanned}`,
-  `- Findings: ${result.finding_count}`,
-  "",
-  "## Findings",
-  "",
-  ...(findings.length === 0
-    ? ["- none"]
-    : findings.map((finding) => `- ${finding.rule}: \`${finding.path}\` (value redacted)`)),
-  "",
-  "## Limits",
-  "",
-  ...result.limits.map((limit) => `- ${limit}`),
-];
+const md = evidenceMarkdown(
+  "CumpleFactura secret scan",
+  result,
+  {
+    Findings:
+      findings.length === 0 ? ["- none"] : findings.map((finding) => `- ${finding.rule}: \`${finding.path}\` (value redacted)`),
+    Limits: bullets(result.limits),
+  },
+  [`Files scanned: ${result.files_scanned}`, `Findings: ${result.finding_count}`],
+);
 const { jsonPath, mdPath } = writeEvidence("secret-scan", result, md);
-
-if (findings.length > 0) {
-  console.error("CumpleFactura secret scan FAILED");
-  for (const finding of findings) {
-    console.error(`- ${finding.rule}: ${finding.path}`);
-  }
-  process.exit(1);
-}
-
-console.log("CumpleFactura secret scan OK");
-console.log(jsonPath);
-console.log(mdPath);
+finish(
+  "CumpleFactura secret scan",
+  findings.length === 0,
+  [jsonPath, mdPath],
+  findings.map((finding) => `- ${finding.rule}: ${finding.path}`),
+);

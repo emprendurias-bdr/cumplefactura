@@ -126,13 +126,11 @@ pub fn parse_response(body: &[u8]) -> AeatOutcome {
 /// (`RespuestaLinea` o `RegistroDuplicado`), en orden de aparición.
 fn registro_errors(document: &roxmltree::Document) -> Vec<ErrorRegistro> {
     let child_text = |parent: roxmltree::Node, name: &str| {
-        parent
-            .children()
-            .find(|node| node.is_element() && node.tag_name().name() == name)
-            .and_then(|node| node.text())
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_string)
+        node_text(
+            parent
+                .children()
+                .find(|node| node.is_element() && node.tag_name().name() == name),
+        )
     };
     document
         .descendants()
@@ -169,10 +167,16 @@ fn strip_declaration(xml: &str) -> &str {
 
 /// Texto del primer elemento con ese nombre local, sin espacios alrededor.
 fn first_text(document: &roxmltree::Document, local_name: &str) -> Option<String> {
-    document
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == local_name)
-        .and_then(|node| node.text())
+    node_text(
+        document
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == local_name),
+    )
+}
+
+/// Texto del nodo sin espacios alrededor; `None` si no hay nodo o el texto queda vacío.
+fn node_text(node: Option<roxmltree::Node>) -> Option<String> {
+    node.and_then(|node| node.text())
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_string)

@@ -1,7 +1,16 @@
-// External acceptance evidence checker (manifest / not_provided safe).
+// Aceptación externa (paso external_acceptance del gate).
+//
+// Qué comprueba: sin manifiesto registra `not_provided` (lo normal antes de homologar). Con
+//   manifiesto valida sus campos, que solo trae hashes y referencias redactadas (nada de XML,
+//   claves, certificados ni contraseñas) y que los ficheros citados existen con ese SHA-256.
+//   No llama a la AEAT ni a nadie. Escribe latest-external-acceptance-evidence.json/.md.
+//   Imprime «OK» siempre; si el manifiesto no es válido sale con exit 1.
+// Cómo se ejecuta: `npm run validate:external-acceptance`.
+// Variables de entorno: CUMPLEFACTURA_EXTERNAL_ACCEPTANCE_MANIFEST (ruta del manifiesto, opcional;
+//   plantilla en tests/regulatory/fixtures/external-acceptance-manifest.example.json).
 import { existsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { errorCollector, readJson as readJsonFile, root, sha256File, writeEvidence } from "./lib.mjs";
+import { bullets, errorCollector, evidenceMarkdown, finish, readJson as readJsonFile, root, sha256File, writeEvidence } from "./lib.mjs";
 
 const fixturePath = resolve(root, "tests/regulatory/fixtures/external-acceptance-manifest.example.json");
 const manifestEnv = "CUMPLEFACTURA_EXTERNAL_ACCEPTANCE_MANIFEST";
@@ -228,35 +237,30 @@ function validateManifest(path) {
 }
 
 function writeResult(result, exitCode = 0) {
-  const md = [
-    "# CumpleFactura external acceptance evidence",
-    "",
-    `- Generated: ${result.generated_at}`,
-    `- Status: ${result.status}`,
-    `- Validation: ${result.validation_status}`,
-    `- Provider: ${result.provider ?? "n/a"}`,
-    `- Environment: ${result.environment ?? "n/a"}`,
-    `- Accepted: ${result.accepted}`,
-    "",
-    "## Errors",
-    "",
-    ...(result.errors.length === 0 ? ["- none"] : result.errors.map((error) => `- ${error}`)),
-    "",
-    "## Warnings",
-    "",
-    ...(result.warnings.length === 0 ? ["- none"] : result.warnings.map((warning) => `- ${warning}`)),
-    "",
-    "## Limits",
-    "",
-    ...result.limits.map((limit) => `- ${limit}`),
-  ];
+  const md = evidenceMarkdown(
+    "CumpleFactura external acceptance evidence",
+    result,
+    {
+      Errors: result.errors.length === 0 ? ["- none"] : bullets(result.errors),
+      Warnings: result.warnings.length === 0 ? ["- none"] : bullets(result.warnings),
+      Limits: bullets(result.limits),
+    },
+    [
+      `Validation: ${result.validation_status}`,
+      `Provider: ${result.provider ?? "n/a"}`,
+      `Environment: ${result.environment ?? "n/a"}`,
+      `Accepted: ${result.accepted}`,
+    ],
+  );
   const { jsonPath, mdPath } = writeEvidence("external-acceptance-evidence", result, md);
 
-  console.log("CumpleFactura external acceptance evidence OK");
-  console.log(`Status: ${result.status}`);
-  console.log(`Validation: ${result.validation_status}`);
-  console.log(jsonPath);
-  console.log(mdPath);
+  // Siempre «OK» (así lo registran los logs del gate); el fallo lo marca solo el código de salida.
+  finish("CumpleFactura external acceptance evidence", true, [
+    `Status: ${result.status}`,
+    `Validation: ${result.validation_status}`,
+    jsonPath,
+    mdPath,
+  ]);
 
   if (exitCode !== 0) {
     process.exit(exitCode);

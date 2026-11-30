@@ -41,6 +41,22 @@ pub struct ErrorResponse {
     pub external_call_performed: bool,
 }
 
+impl ErrorResponse {
+    /// Error `code` sin detalle y con `external_call_performed: false`.
+    pub fn new(code: &str) -> Self {
+        Self {
+            error: code.to_string(),
+            detail: None,
+            external_call_performed: false,
+        }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+}
+
 /// `POST /verifactu/submit-preflight`: ¿se podría enviar ahora?
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct SubmitPreflightRequest {
@@ -159,15 +175,16 @@ mod tests {
 
     #[test]
     fn error_response_omits_empty_detail() {
-        let json = serde_json::to_string(&ErrorResponse {
-            error: "hmac_invalid".to_string(),
-            detail: None,
-            external_call_performed: false,
-        })
-        .unwrap();
+        let json = serde_json::to_string(&ErrorResponse::new("hmac_invalid")).unwrap();
         assert_eq!(
             json,
             r#"{"error":"hmac_invalid","external_call_performed":false}"#
+        );
+        let json =
+            serde_json::to_string(&ErrorResponse::new("bad_request").with_detail("x")).unwrap();
+        assert_eq!(
+            json,
+            r#"{"error":"bad_request","detail":"x","external_call_performed":false}"#
         );
     }
 

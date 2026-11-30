@@ -1,4 +1,12 @@
-# Core E2E: exercises Rust fiscal/invoice paths and writes evidence JSON.
+# E2E de dominio (paso core_e2e del gate).
+#
+# Qué comprueba: ejecuta el test Rust real_sqlite_verifactu_core_workflow_generates_evidence
+#   (dominio, base SQLite en memoria, servicios, XML validado contra XSD, PDF y exportaciones) y
+#   exige que deje latest-core-e2e.json, -verifactu.xml e -invoice.pdf en tests/regulatory/evidence/.
+#   No arranca el sidecar, no usa certificados ni llama a la AEAT.
+# Cómo se ejecuta: `npm run validate:core-e2e` (Windows/PowerShell; cargo en el PATH o en ~\.cargo\bin).
+# Variables de entorno: pone CUMPLEFACTURA_WRITE_CORE_E2E_EVIDENCE=1 solo mientras corre el test
+#   (el test solo escribe evidencia con ella) y la restaura al terminar.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()

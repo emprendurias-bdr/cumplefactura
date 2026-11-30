@@ -1,4 +1,14 @@
-# Validates an XML file against local VERI*FACTU XSD (System.Xml.Schema).
+# Validación XSD de VERI*FACTU (paso verifactu_xsd_fixture del gate).
+#
+# Qué comprueba: que un XML cumple los XSD oficiales copiados en
+#   src-tauri/resources/xsd/verifactu (raíz SuministroLR.xsd), con System.Xml.Schema de .NET.
+#   Sin DTD. Imprime cada error con línea y posición y sale con exit 1 si hay alguno.
+# Cómo se ejecuta: `npm run validate:verifactu:xsd` (valida el fixture
+#   tests/regulatory/fixtures/verifactu-registro-alta-basic.xml) o
+#   `powershell -File tools/validate-verifactu-xsd.ps1 -XmlPath <xml> [-SchemaDir <dir>] [-RootSchema <xsd>]`.
+#   La app también lo invoca (services/verifactu.rs, commands/fiscal.rs) para validar el XML que
+#   genera: cualquier cambio aquí cambia la app, no solo el gate.
+# Variables de entorno: ninguna.
 param(
     [Parameter(Mandatory = $true)]
     [string]$XmlPath,

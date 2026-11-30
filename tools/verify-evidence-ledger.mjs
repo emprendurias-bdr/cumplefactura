@@ -1,7 +1,29 @@
-// Evidence ledger: validate latest-evidence-ledger against gate artifacts.
+// Ledger de evidencias (último paso del gate, evidence_ledger).
+//
+// Qué comprueba: las reglas de filas de la matriz (lib.mjs: matrixRowErrors), que existen y
+//   pasan las evidencias latest-* de los demás pasos (core E2E, browser smoke, secret scan,
+//   escritorio Tauri, readiness, aceptación externa, sidecar smoke) y que hay logs del gate.
+//   Hashea (SHA-256) fuentes normativas locales, artefactos del repo, evidencias y logs, y lo
+//   escribe en latest-evidence-ledger.json/.md. Es trazabilidad, no certificación.
+// Cómo se ejecuta: `npm run validate:evidence-ledger`; dentro del gate o suelto tras un gate completo.
+// Variables de entorno: CUMPLEFACTURA_GATE_RUN_ID (la fija el gate): si está, hashea los logs
+//   <id>-*.log de esa ejecución; si no, los que cita latest-regulatory-gate.json.
+// Las fuentes normativas están en rutas fijas de C:\03 LEGISLACION: solo existen en esta máquina.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { errorCollector, evidenceDir, parseMatrixRows, readJson as readJsonFile, root, sha256File, writeEvidence } from "./lib.mjs";
+import {
+  bullets,
+  errorCollector,
+  evidenceDir,
+  evidenceMarkdown,
+  finish,
+  matrixRowErrors,
+  parseMatrixRows,
+  readJson as readJsonFile,
+  root,
+  sha256File,
+  writeEvidence,
+} from "./lib.mjs";
 
 const matrixPath = resolve(root, "REGULATORY_EVIDENCE_MATRIX.md");
 const { errors, fail } = errorCollector();
@@ -42,25 +64,7 @@ function collectGateLogs() {
 
 const matrix = readFileSync(matrixPath, "utf8");
 const rows = parseMatrixRows(matrix);
-
-if (rows.length < 20) {
-  fail(`Matrix has too few rows (${rows.length}); expected at least 20 active promises.`);
-}
-
-for (const [index, row] of rows.entries()) {
-  const rowNumber = index + 1;
-  for (const [field, value] of Object.entries(row)) {
-    if (!value || /^tbd$/i.test(value) || /\bpendiente\b/i.test(value)) {
-      fail(`Row ${rowNumber} (${row.promise}) has weak ${field}: ${value || "<empty>"}`);
-    }
-  }
-  if (!/\b(cargo test|npm run|gate step|tests?|tools\/|services::|db::|domain::|evidence)\b/i.test(row.evidence)) {
-    fail(`Row ${rowNumber} (${row.promise}) lacks executable evidence.`);
-  }
-  if (row.limit.length < 12) {
-    fail(`Row ${rowNumber} (${row.promise}) has an underspecified limit.`);
-  }
-}
+matrixRowErrors(rows).forEach(fail);
 
 const normativeSources = [
   {
@@ -143,6 +147,7 @@ if (!process.env.CUMPLEFACTURA_GATE_RUN_ID) {
 }
 
 const gateLogs = collectGateLogs();
+// Suelo holgado: el gate tiene 16 pasos (14 con -SkipTauriBuild) y el ledger corre antes de escribir su propio log.
 if (gateLogs.length < 8) {
   fail(`Too few gate logs found (${gateLogs.length}); expected current or latest full gate logs.`);
 }
@@ -279,49 +284,32 @@ const ledger = {
 
 ledger.status = errors.length === 0 ? "passed" : "failed";
 
-const md = [
-  "# CumpleFactura evidence ledger",
-  "",
-  `- Generated: ${ledger.generated_at}`,
-  `- Status: ${ledger.status}`,
-  `- Matrix rows: ${ledger.rows}`,
-  `- Gate run id: ${ledger.gate_run_id ?? "latest"}`,
-  "",
-  "## Artifact Counts",
-  "",
-  `- Normative sources: ${ledger.artifacts.normative_sources.length}`,
-  `- Repo artifacts: ${ledger.artifacts.repo.length}`,
-  `- Evidence artifacts: ${ledger.artifacts.evidence.length}`,
-  `- Gate logs: ${ledger.artifacts.gate_logs.length}`,
-  "",
-  "## Limits",
-  "",
-  ...ledger.limits.map((limit) => `- ${limit}`),
-  "",
-  "## SHA256",
-  "",
-  "| Role | Id | Bytes | SHA256 |",
-  "|---|---|---:|---|",
-];
-
-for (const group of Object.values(ledger.artifacts)) {
-  for (const item of group) {
-    md.push(`| ${item.role} | \`${item.id}\` | ${item.bytes ?? 0} | \`${item.sha256 ?? "missing"}\` |`);
-  }
-}
+const md = evidenceMarkdown(
+  "CumpleFactura evidence ledger",
+  ledger,
+  {
+    "Artifact Counts": bullets([
+      `Normative sources: ${ledger.artifacts.normative_sources.length}`,
+      `Repo artifacts: ${ledger.artifacts.repo.length}`,
+      `Evidence artifacts: ${ledger.artifacts.evidence.length}`,
+      `Gate logs: ${ledger.artifacts.gate_logs.length}`,
+    ]),
+    Limits: bullets(ledger.limits),
+    SHA256: [
+      "| Role | Id | Bytes | SHA256 |",
+      "|---|---|---:|---|",
+      ...Object.values(ledger.artifacts).flatMap((group) =>
+        group.map((item) => `| ${item.role} | \`${item.id}\` | ${item.bytes ?? 0} | \`${item.sha256 ?? "missing"}\` |`),
+      ),
+    ],
+  },
+  [`Matrix rows: ${ledger.rows}`, `Gate run id: ${ledger.gate_run_id ?? "latest"}`],
+);
 
 const { jsonPath, mdPath } = writeEvidence("evidence-ledger", ledger, md);
-
-if (errors.length > 0) {
-  console.error("Evidence ledger FAILED");
-  for (const error of errors) {
-    console.error(`- ${error}`);
-  }
-  process.exit(1);
-}
-
-console.log("Evidence ledger OK");
-console.log(`Rows: ${rows.length}`);
-console.log(`Gate logs: ${gateLogs.length}`);
-console.log(jsonPath);
-console.log(mdPath);
+finish(
+  "Evidence ledger",
+  errors.length === 0,
+  [`Rows: ${rows.length}`, `Gate logs: ${gateLogs.length}`, jsonPath, mdPath],
+  errors.map((error) => `- ${error}`),
+);

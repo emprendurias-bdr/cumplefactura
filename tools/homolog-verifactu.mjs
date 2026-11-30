@@ -14,12 +14,8 @@
 // Importante: el NIF de ObligadoEmision del XML debe ser el del titular del certificado,
 // o la AEAT lo rechazará. Para registrar la aceptación en el gate, crea después el
 // manifiesto redactado que valida tools/verify-external-acceptance-evidence.mjs.
-import { spawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { createInterface } from "node:readline";
-import { cargoTargetDir, evidenceDir, pathInfo, root, sha256, writeEvidence } from "./lib.mjs";
+import { evidenceDir, pathInfo, releaseBinary, sha256, startSidecar, writeEvidence } from "./lib.mjs";
 
 const TEST_ENDPOINTS = new Set(["SistemaVerifactuPruebas", "SistemaVerifactuSelloPruebas"]);
 
@@ -35,7 +31,8 @@ const endpointName = arg("--endpoint") ?? "SistemaVerifactuPruebas";
 const send = process.argv.includes("--enviar");
 
 if (!xmlPath || !certificateRef || !vaultDir || process.argv.includes("--help")) {
-  console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(0, 17).join("\n"));
+  // 16 = líneas de la cabecera de uso de este fichero (sin los import).
+  console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(0, 16).join("\n"));
   process.exit(xmlPath || process.argv.includes("--help") ? 0 : 2);
 }
 if (!TEST_ENDPOINTS.has(endpointName)) {
@@ -43,36 +40,23 @@ if (!TEST_ENDPOINTS.has(endpointName)) {
   process.exit(2);
 }
 
-const exe = process.platform === "win32" ? ".exe" : "";
-const binary = resolve(cargoTargetDir(), `release/cumplefactura-sidecar${exe}`);
+const binary = releaseBinary("cumplefactura-sidecar");
 if (!pathInfo(binary).is_file) {
   console.error(`Falta ${binary}. Ejecuta: cargo build -p cumplefactura-sidecar --release`);
   process.exit(2);
 }
 
 const xml = readFileSync(xmlPath, "utf8");
+// En mayúsculas como el xml_sha256 que devuelve el sidecar; él lo compara sin distinguir mayúsculas.
 const xmlSha256 = sha256(xml).toUpperCase();
-const secret = randomBytes(32);
-const child = spawn(binary, ["--allow-aeat", "--vault-dir", vaultDir], { stdio: ["pipe", "pipe", "inherit"] });
-child.stdin.write(`${secret.toString("hex")}\n`);
-const handshake = JSON.parse(await new Promise((done) => createInterface({ input: child.stdout }).once("line", done)));
-
-async function post(path, body) {
-  const text = JSON.stringify(body);
-  const response = await fetch(`http://127.0.0.1:${handshake.port}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-signature": createHmac("sha256", secret).update(text).digest("hex") },
-    body: text,
-  });
-  return { http: response.status, body: await response.json() };
-}
+const { child, post } = await startSidecar(binary, ["--allow-aeat", "--vault-dir", vaultDir], { stderr: "inherit" });
 
 let preflight;
 let submission = null;
 try {
   preflight = await post("/verifactu/submit-preflight", { endpoint_name: endpointName, certificate_ref: certificateRef });
-  console.log(`Preflight: ${preflight.body.status} ${preflight.body.blockers?.join(", ") || ""}`);
-  if (send && preflight.body.status === "ready") {
+  console.log(`Preflight: ${preflight.json.status} ${preflight.json.blockers?.join(", ") || ""}`);
+  if (send && preflight.json.status === "ready") {
     submission = await post("/verifactu/invoke-submit", {
       xml,
       xml_sha256: xmlSha256,
@@ -80,7 +64,7 @@ try {
       certificate_ref: certificateRef,
       timeout_seconds: 60,
     });
-    console.log(`Envio: ${submission.body.status ?? submission.body.error} CSV ${submission.body.csv ?? "-"}`);
+    console.log(`Envio: ${submission.json.status ?? submission.json.error} CSV ${submission.json.csv ?? "-"}`);
   } else if (send) {
     console.log("No se envia: el preflight no esta en ready.");
   }
@@ -89,7 +73,7 @@ try {
   child.kill();
 }
 
-const aeat = submission?.body ?? {};
+const aeat = submission?.json ?? {};
 const result = {
   app: "CumpleFactura",
   generated_at: new Date().toISOString(),
@@ -97,8 +81,8 @@ const result = {
   endpoint_name: endpointName,
   xml_sha256: xmlSha256,
   certificate_ref: "vault://certs/<redacted>",
-  preflight_status: preflight?.body?.status ?? "error",
-  preflight_blockers: preflight?.body?.blockers ?? [],
+  preflight_status: preflight?.json?.status ?? "error",
+  preflight_blockers: preflight?.json?.blockers ?? [],
   csv: aeat.csv ?? null,
   estado_envio: aeat.estado_envio ?? null,
   estado_registro: aeat.estado_registro ?? null,

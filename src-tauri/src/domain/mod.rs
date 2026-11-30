@@ -4,6 +4,7 @@
 
 pub mod company;
 pub mod customer;
+pub mod dates;
 pub mod fabricante;
 pub mod invoice;
 pub mod product;

@@ -115,6 +115,19 @@ pub fn record_xml_export(
     })
 }
 
+/// `record_xml_export` más su evento `xml_exported` (payload = la exportación), en la
+/// transacción del llamador.
+pub fn record_xml_export_audited(
+    tx: &Connection,
+    invoice_id: &str,
+    xml_path: &str,
+    payload_version: &str,
+) -> Result<XmlExport, String> {
+    let export = record_xml_export(tx, invoice_id, xml_path, payload_version)?;
+    crate::db::audit_change(tx, "invoice", invoice_id, "xml_exported", &export)?;
+    Ok(export)
+}
+
 /// Relee el XML y comprueba que es el que se exportó. Devuelve su contenido.
 pub fn read_checked_xml(input: &SubmitInput) -> Result<String, String> {
     for (field, value) in [

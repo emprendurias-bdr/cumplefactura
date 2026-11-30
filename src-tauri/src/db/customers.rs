@@ -1,4 +1,7 @@
-//! Clientes y terceros.
+//! Clientes y terceros (`customers`): alta o edición por `id` (`ON CONFLICT`) y listado.
+//!
+//! Las facturas emitidas no leen de aquí sus datos: guardan una instantánea del destinatario al
+//! emitir (N4). Borradores y documentos comerciales (también su PDF) lo leen en vivo.
 
 use super::*;
 
@@ -51,14 +54,12 @@ pub struct CustomerSummary {
 }
 
 pub fn list_customers(conn: &Connection) -> Result<Vec<CustomerSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, display_name, tax_id, kind, address, postal_code, municipality, province, country_code, updated_at, id_type
-             FROM customers ORDER BY updated_at DESC",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map([], |row| {
+    query_all(
+        conn,
+        "SELECT id, display_name, tax_id, kind, address, postal_code, municipality, province, country_code, updated_at, id_type
+         FROM customers ORDER BY updated_at DESC",
+        [],
+        |row| {
             Ok(CustomerSummary {
                 id: row.get(0)?,
                 display_name: row.get(1)?,
@@ -72,7 +73,6 @@ pub fn list_customers(conn: &Connection) -> Result<Vec<CustomerSummary>, String>
                 updated_at: row.get(9)?,
                 id_type: row.get(10)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }

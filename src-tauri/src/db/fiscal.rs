@@ -26,35 +26,9 @@ pub const INCIDENCIA_ACTION: &str = "remision_incidencia";
 /// Registra la anulación en la cadena y deja la factura en `VoidPending`. Vale desde
 /// `Issued` o desde `VoidRejected` (reintento tras rechazo).
 /// Solo pasa a `Void` cuando la AEAT acepta el envío (`record_verifactu_submission`).
+/// Va dentro de una transacción ya abierta (`write_tx`), para confirmar en ella también la
+/// exportación del XML y su evento.
 // Un argumento por dato del registro de anulación; agruparlos solo movería el problema.
-#[allow(clippy::too_many_arguments)]
-#[cfg(test)]
-pub fn insert_anulacion_record(
-    conn: &mut Connection,
-    invoice_id: &str,
-    fiscal_hash: &str,
-    previous_fiscal_hash: Option<&str>,
-    generated_at: &str,
-    xml_path: &str,
-    audit_event: &AuditEvent,
-    reason: &str,
-) -> Result<(), String> {
-    let tx = write_tx(conn)?;
-    insert_anulacion_record_tx(
-        &tx,
-        invoice_id,
-        fiscal_hash,
-        previous_fiscal_hash,
-        generated_at,
-        xml_path,
-        audit_event,
-        reason,
-    )?;
-    tx.commit().map_err(db_error)
-}
-
-/// `insert_anulacion_record` dentro de una transacción ya abierta (`write_tx`), para
-/// confirmar en ella también la exportación del XML y su evento.
 #[allow(clippy::too_many_arguments)]
 pub fn insert_anulacion_record_tx(
     tx: &Connection,
@@ -70,15 +44,13 @@ pub fn insert_anulacion_record_tx(
     if reason.is_empty() {
         return Err("reason_required".to_string());
     }
-    let company_id: String = tx
-        .query_row(
-            "SELECT company_id FROM invoices WHERE id = ?1",
-            params![invoice_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?
-        .ok_or_else(|| format!("invoice not found: {invoice_id}"))?;
+    let company_id: String = query_opt(
+        tx,
+        "SELECT company_id FROM invoices WHERE id = ?1",
+        params![invoice_id],
+        |row| row.get(0),
+    )?
+    .ok_or_else(|| format!("invoice not found: {invoice_id}"))?;
     // El eslabón previo se leyó antes de abrir la transacción: si otra copia de la app añadió un
     // registro entretanto, la huella apuntaría a un registro que ya no es el último.
     if let Some((head, _)) = latest_fiscal_record_head(tx, &company_id)? {
@@ -138,6 +110,58 @@ pub fn audit_change(
     operational_audit(conn, entity_type, entity_id, action, &payload)
 }
 
+/// Evento operativo encadenado al último hash; solo se guarda el SHA-256 de `payload`.
+/// Los payloads con `|` (cobros, recurrentes) ya están hasheados en bases reales: no reformatearlos.
+pub(crate) fn operational_audit(
+    conn: &Connection,
+    entity_type: &str,
+    entity_id: &str,
+    action: &str,
+    payload: &str,
+) -> Result<(), String> {
+    let event = AuditEvent::operational(
+        entity_type,
+        entity_id,
+        action,
+        fiscal_contract::sha256_hex(payload.as_bytes()),
+        latest_audit_hash(conn)?,
+    );
+    insert_audit_event(conn, &event)
+}
+
+/// Añade `event` al final de la cadena de auditoría. Exige una transacción abierta
+/// (`write_tx`): el cambio auditado y su evento se confirman juntos o ninguno. Dentro
+/// de ella el último hash no puede moverse; si `previous_hash` no es el último, el
+/// evento se preparó antes que otro y se rechaza en vez de bifurcar la cadena.
+pub(crate) fn insert_audit_event(conn: &Connection, event: &AuditEvent) -> Result<(), String> {
+    if conn.is_autocommit() {
+        return Err("audit_requires_transaction".to_string());
+    }
+    if event.previous_hash != latest_audit_hash(conn)? {
+        return Err(
+            "audit_chain_moved: otro proceso escribió en la auditoría; repite la operación"
+                .to_string(),
+        );
+    }
+    conn.execute(
+        "INSERT INTO audit_events (id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            event.id,
+            event.entity_type,
+            event.entity_id,
+            event.action,
+            event.actor,
+            event.occurred_at,
+            event.payload_hash,
+            event.previous_hash,
+            event.chain_hash(),
+        ],
+    )
+    .map(|_| ())
+    .map_err(db_error)
+}
+
 /// Exportación auditada: escribe el fichero y, en una sola transacción, lo que haga
 /// `record` (registro de la exportación y su evento). Si la transacción no se confirma,
 /// borra el fichero recién escrito: no queda un fichero exportado sin su evento.
@@ -166,14 +190,12 @@ pub fn audited_file_export<W, T>(
 pub fn list_audit_events_for_verification(
     conn: &Connection,
 ) -> Result<Vec<(AuditEvent, String)>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash
-             FROM audit_events ORDER BY rowid ASC",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map([], |row| {
+    query_all(
+        conn,
+        "SELECT id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash
+         FROM audit_events ORDER BY rowid ASC",
+        [],
+        |row| {
             Ok((
                 AuditEvent {
                     id: row.get(0)?,
@@ -187,19 +209,17 @@ pub fn list_audit_events_for_verification(
                 },
                 row.get(8)?,
             ))
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }
 
 pub fn latest_audit_hash(conn: &Connection) -> Result<Option<String>, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT hash FROM audit_events ORDER BY rowid DESC LIMIT 1",
         [],
         |row| row.get(0),
     )
-    .optional()
-    .map_err(db_error)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -275,15 +295,13 @@ pub fn list_audit_events_paginated(
     pagination: ListPagination,
 ) -> Result<Vec<AuditSummary>, String> {
     let pagination = pagination.normalized()?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash
-             FROM audit_events ORDER BY rowid DESC
-             LIMIT ?1 OFFSET ?2",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(params![pagination.limit(), pagination.offset()], |row| {
+    query_all(
+        conn,
+        "SELECT id, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash
+         FROM audit_events ORDER BY rowid DESC
+         LIMIT ?1 OFFSET ?2",
+        params![pagination.limit(), pagination.offset()],
+        |row| {
             Ok(AuditSummary {
                 id: row.get(0)?,
                 entity_id: row.get(1)?,
@@ -294,9 +312,8 @@ pub fn list_audit_events_paginated(
                 previous_hash: row.get(6)?,
                 hash: row.get(7)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }
 
 /// Todos los registros fiscales (todas las páginas).
@@ -309,18 +326,16 @@ pub fn list_fiscal_records_paginated(
     pagination: ListPagination,
 ) -> Result<Vec<FiscalRecordSummary>, String> {
     let pagination = pagination.normalized()?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT fr.id, fr.company_id, fr.invoice_id, fr.record_type, fr.generated_at, fr.fiscal_hash,
-                    fr.previous_fiscal_hash, fr.xml_path, COALESCE(ao.status, fr.status)
-             FROM fiscal_records fr
-             LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
-             ORDER BY fr.generated_at DESC, fr.rowid DESC
-             LIMIT ?1 OFFSET ?2",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(params![pagination.limit(), pagination.offset()], |row| {
+    query_all(
+        conn,
+        "SELECT fr.id, fr.company_id, fr.invoice_id, fr.record_type, fr.generated_at, fr.fiscal_hash,
+                fr.previous_fiscal_hash, fr.xml_path, COALESCE(ao.status, fr.status)
+         FROM fiscal_records fr
+         LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
+         ORDER BY fr.generated_at DESC, fr.rowid DESC
+         LIMIT ?1 OFFSET ?2",
+        params![pagination.limit(), pagination.offset()],
+        |row| {
             Ok(FiscalRecordSummary {
                 id: row.get(0)?,
                 company_id: row.get(1)?,
@@ -332,29 +347,26 @@ pub fn list_fiscal_records_paginated(
                 xml_path: resolve_archived_path(conn, row.get(7)?),
                 status: row.get(8)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }
 
 pub fn list_fiscal_records_for_verification(
     conn: &Connection,
 ) -> Result<Vec<FiscalRecordVerificationRow>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT fr.id, fr.company_id, COALESCE(i.issuer_tax_id, c.tax_id), fr.invoice_id, i.kind, i.rectification_reason_code, i.series, i.number, i.status,
-                    i.tax_cents, i.total_cents, i.fiscal_hash, i.issued_at, fr.record_type,
-                    fr.generated_at, fr.fiscal_hash, fr.previous_fiscal_hash, fr.xml_path, i.num_serie,
-                    COALESCE(ao.status, fr.status)
-             FROM fiscal_records fr
-             LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
-             JOIN companies c ON c.id = fr.company_id
-             JOIN invoices i ON i.id = fr.invoice_id
-             ORDER BY fr.company_id ASC, fr.generated_at ASC, fr.rowid ASC",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map([], |row| {
+    query_all(
+        conn,
+        "SELECT fr.id, fr.company_id, COALESCE(i.issuer_tax_id, c.tax_id), fr.invoice_id, i.kind, i.rectification_reason_code, i.series, i.number, i.status,
+                i.tax_cents, i.total_cents, i.fiscal_hash, i.issued_at, fr.record_type,
+                fr.generated_at, fr.fiscal_hash, fr.previous_fiscal_hash, fr.xml_path, i.num_serie,
+                COALESCE(ao.status, fr.status)
+         FROM fiscal_records fr
+         LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
+         JOIN companies c ON c.id = fr.company_id
+         JOIN invoices i ON i.id = fr.invoice_id
+         ORDER BY fr.company_id ASC, fr.generated_at ASC, fr.rowid ASC",
+        [],
+        |row| {
             Ok(FiscalRecordVerificationRow {
                 id: row.get(0)?,
                 company_id: row.get(1)?,
@@ -376,9 +388,8 @@ pub fn list_fiscal_records_for_verification(
                 xml_path: resolve_archived_path(conn, row.get(17)?),
                 record_status: row.get(19)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }
 
 pub fn insert_fiscal_export(
@@ -410,6 +421,7 @@ pub fn insert_fiscal_export(
 }
 
 /// `true` si `export_id` es una exportación XML de `invoice_id` con ese hash.
+/// `upper()`: el hex se guarda en mayúsculas, pero UI y sidecar pueden traerlo en minúsculas.
 pub fn fiscal_export_matches(
     conn: &Connection,
     export_id: &str,
@@ -509,19 +521,17 @@ pub fn record_verifactu_submission(
             "codigo_error": response.codigo_error,
         }),
     )?;
-    let is_anulacion = tx
-        .query_row(
-            "SELECT payload_version IN (?2, ?3) FROM fiscal_exports WHERE id = ?1",
-            params![
-                record.fiscal_export_id,
-                ANULACION_PAYLOAD_VERSION,
-                ANULACION_INCIDENCIA_PAYLOAD_VERSION
-            ],
-            |row| row.get::<_, bool>(0),
-        )
-        .optional()
-        .map_err(db_error)?
-        .unwrap_or(false);
+    let is_anulacion = query_opt(
+        &tx,
+        "SELECT payload_version IN (?2, ?3) FROM fiscal_exports WHERE id = ?1",
+        params![
+            record.fiscal_export_id,
+            ANULACION_PAYLOAD_VERSION,
+            ANULACION_INCIDENCIA_PAYLOAD_VERSION
+        ],
+        |row| row.get::<_, bool>(0),
+    )?
+    .unwrap_or(false);
     let outcome = match record.response.status.as_str() {
         "accepted" | "accepted_with_errors" => Some(("Void", "accepted", "invoice_void_accepted")),
         "rejected" => Some((VOID_REJECTED, "rejected", "invoice_void_rejected")),
@@ -572,8 +582,9 @@ pub fn record_verifactu_submission(
 pub fn pending_anulacion_export(
     conn: &Connection,
     invoice_id: &str,
-) -> Result<Option<(String, String, String)>, String> {
-    conn.query_row(
+) -> Result<Option<ExportedXml>, String> {
+    query_opt(
+        conn,
         "SELECT fe.id, fr.xml_path, fe.payload_hash
          FROM invoices i
          JOIN fiscal_exports fe ON fe.invoice_id = i.id AND fe.payload_version = ?2
@@ -583,21 +594,27 @@ pub fn pending_anulacion_export(
          LIMIT 1",
         params![invoice_id, ANULACION_PAYLOAD_VERSION, VOID_PENDING],
         |row| {
-            Ok((
-                row.get(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
+            Ok(ExportedXml {
+                export_id: row.get(0)?,
+                xml_path: row.get(1)?,
+                xml_sha256: row.get(2)?,
+            })
         },
     )
-    .optional()
-    .map_err(db_error)
     .map(|found| {
-        found.map(|(id, path, sha)| {
-            let path = resolve_archived_path(conn, Some(path)).unwrap_or_default();
-            (id, path, sha)
+        found.map(|export| ExportedXml {
+            xml_path: resolve_archived_path(conn, Some(export.xml_path)).unwrap_or_default(),
+            ..export
         })
     })
+}
+
+/// XML exportado y registrado en `fiscal_exports`, listo para enviar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedXml {
+    pub export_id: String,
+    pub xml_path: String,
+    pub xml_sha256: String,
 }
 
 /// Comprueba que una exportación de anulación es la de la anulación pendiente: un XML
@@ -609,20 +626,21 @@ pub fn check_anulacion_export_is_current(
     export_id: &str,
     invoice_id: &str,
 ) -> Result<(), String> {
-    let version: Option<String> = conn
-        .query_row(
-            "SELECT payload_version FROM fiscal_exports WHERE id = ?1",
-            params![export_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?;
+    let version: Option<String> = query_opt(
+        conn,
+        "SELECT payload_version FROM fiscal_exports WHERE id = ?1",
+        params![export_id],
+        |row| row.get(0),
+    )?;
     let incidencia = match version.as_deref() {
         Some(ANULACION_PAYLOAD_VERSION) => false,
         Some(ANULACION_INCIDENCIA_PAYLOAD_VERSION) => true,
         _ => return Ok(()),
     };
-    let Some((current, _, _)) = pending_anulacion_export(conn, invoice_id)? else {
+    let Some(ExportedXml {
+        export_id: current, ..
+    }) = pending_anulacion_export(conn, invoice_id)?
+    else {
         return Err("anulacion_not_pending".to_string());
     };
     let is_current = if incidencia {
@@ -658,17 +676,15 @@ pub fn desist_rejected_anulacion(conn: &mut Connection, invoice_id: &str) -> Res
     if updated != 1 {
         return Err("anulacion_not_rejected".to_string());
     }
-    let fiscal_record_id: Option<String> = tx
-        .query_row(
-            "SELECT ao.fiscal_record_id FROM anulacion_outcomes ao
-             JOIN fiscal_records fr ON fr.id = ao.fiscal_record_id
-             WHERE ao.invoice_id = ?1 AND ao.status = 'rejected'
-             ORDER BY fr.generated_at DESC, fr.rowid DESC LIMIT 1",
-            params![invoice_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?;
+    let fiscal_record_id: Option<String> = query_opt(
+        &tx,
+        "SELECT ao.fiscal_record_id FROM anulacion_outcomes ao
+         JOIN fiscal_records fr ON fr.id = ao.fiscal_record_id
+         WHERE ao.invoice_id = ?1 AND ao.status = 'rejected'
+         ORDER BY fr.generated_at DESC, fr.rowid DESC LIMIT 1",
+        params![invoice_id],
+        |row| row.get(0),
+    )?;
     let payload = serde_json::json!({ "fiscal_record_id": fiscal_record_id }).to_string();
     operational_audit(
         &tx,
@@ -700,29 +716,27 @@ pub fn latest_anulacion_rejection(
 ) -> Result<Option<AnulacionRejection>, String> {
     // (envío, fecha, código, descripción, errores JSON)
     type RejectionRow = (String, String, Option<String>, Option<String>, String);
-    let row: Option<RejectionRow> = conn
-        .query_row(
-            "SELECT s.id, s.submitted_at, s.codigo_error, s.descripcion_error, s.errores_json
-             FROM fiscal_records fr
-             JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
-             JOIN verifactu_submissions s ON s.id = ao.submission_id
-             WHERE fr.invoice_id = ?1 AND fr.record_type = 'Anulacion' AND ao.status = 'rejected'
-               AND fr.rowid = (SELECT rowid FROM fiscal_records
-                               WHERE invoice_id = ?1 AND record_type = 'Anulacion'
-                               ORDER BY generated_at DESC, rowid DESC LIMIT 1)",
-            params![invoice_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(db_error)?;
+    let row: Option<RejectionRow> = query_opt(
+        conn,
+        "SELECT s.id, s.submitted_at, s.codigo_error, s.descripcion_error, s.errores_json
+         FROM fiscal_records fr
+         JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
+         JOIN verifactu_submissions s ON s.id = ao.submission_id
+         WHERE fr.invoice_id = ?1 AND fr.record_type = 'Anulacion' AND ao.status = 'rejected'
+           AND fr.rowid = (SELECT rowid FROM fiscal_records
+                           WHERE invoice_id = ?1 AND record_type = 'Anulacion'
+                           ORDER BY generated_at DESC, rowid DESC LIMIT 1)",
+        params![invoice_id],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        },
+    )?;
     Ok(row.map(
         |(submission_id, submitted_at, codigo_error, descripcion_error, errores_json)| {
             let errores: Vec<fiscal_contract::messages::ErrorRegistro> =
@@ -747,7 +761,8 @@ pub fn latest_anulacion_rejection(
 /// `true` si la última anulación de la factura fue rechazada por la AEAT: la nueva
 /// debe llevar `RechazoPrevio=S`.
 pub fn latest_anulacion_rejected(conn: &Connection, invoice_id: &str) -> Result<bool, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT COALESCE(ao.status, fr.status) FROM fiscal_records fr
          LEFT JOIN anulacion_outcomes ao ON ao.fiscal_record_id = fr.id
          WHERE fr.invoice_id = ?1 AND fr.record_type = 'Anulacion'
@@ -755,9 +770,7 @@ pub fn latest_anulacion_rejected(conn: &Connection, invoice_id: &str) -> Result<
         params![invoice_id],
         |row| row.get::<_, String>(0),
     )
-    .optional()
     .map(|status| status.as_deref() == Some("rejected"))
-    .map_err(db_error)
 }
 
 /// Fila de `verifactu_submissions` para la interfaz (`verifactu_submission_list`).
@@ -786,16 +799,14 @@ pub fn list_verifactu_submissions(
     conn: &Connection,
     invoice_id: Option<&str>,
 ) -> Result<Vec<VerifactuSubmissionSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, invoice_id, fiscal_export_id, endpoint_name, xml_sha256, status, csv, estado_envio, estado_registro, codigo_error, descripcion_error, tiempo_espera_envio_seconds, submitted_at, http_status, soap_fault, errores_json
-             FROM verifactu_submissions
-             WHERE ?1 IS NULL OR invoice_id = ?1
-             ORDER BY submitted_at DESC, rowid DESC",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(params![invoice_id], |row| {
+    query_all(
+        conn,
+        "SELECT id, invoice_id, fiscal_export_id, endpoint_name, xml_sha256, status, csv, estado_envio, estado_registro, codigo_error, descripcion_error, tiempo_espera_envio_seconds, submitted_at, http_status, soap_fault, errores_json
+         FROM verifactu_submissions
+         WHERE ?1 IS NULL OR invoice_id = ?1
+         ORDER BY submitted_at DESC, rowid DESC",
+        params![invoice_id],
+        |row| {
             Ok(VerifactuSubmissionSummary {
                 id: row.get(0)?,
                 invoice_id: row.get(1)?,
@@ -815,9 +826,8 @@ pub fn list_verifactu_submissions(
                 // Un JSON ilegible no debe ocultar el envío: se lista sin errores detallados.
                 errores: serde_json::from_str(&row.get::<_, String>(15)?).unwrap_or_default(),
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }
 
 /// Registro de facturación aún sin remitir a la AEAT (S4).
@@ -832,34 +842,30 @@ pub struct PendingRemision {
 
 /// Registros pendientes de remitir, en el orden de su cadena por empresa
 /// (Orden HAC/1177/2024, art. 16.4: «respetando el orden temporal de generación»).
-/// Se ordena por `rowid` (orden de inserción, la tabla es append-only): `generated_at` mezcla
-/// desfases (+01:00 en altas, Z en anulaciones) y su texto no sigue el orden temporal.
+/// Por `rowid` (append-only): registros antiguos mezclan `Z` y desfase local en `generated_at`.
 /// Pendiente = la AEAT no ha dado aún respuesta definitiva (aceptado, con errores o
 /// rechazado): sin intentos o solo «sin confirmar». Un alta se mira por sus envíos de
 /// alta; una anulación, por `anulacion_outcomes`, y solo la vigente (factura `VoidPending`).
 pub fn pending_remision(conn: &Connection) -> Result<Vec<PendingRemision>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT fr.id, fr.invoice_id, fr.company_id, fr.record_type, fr.generated_at
-             FROM fiscal_records fr
-             JOIN invoices i ON i.id = fr.invoice_id
-             WHERE (fr.record_type = 'Alta' AND NOT EXISTS (
-                      SELECT 1 FROM verifactu_submissions s
-                      JOIN fiscal_exports fe ON fe.id = s.fiscal_export_id
-                      WHERE s.invoice_id = fr.invoice_id AND fe.payload_version NOT IN (?1, ?3)
-                        AND s.status IN ('accepted', 'accepted_with_errors', 'rejected')))
-                OR (fr.record_type = 'Anulacion' AND i.status = ?2 AND NOT EXISTS (
-                      SELECT 1 FROM anulacion_outcomes ao WHERE ao.fiscal_record_id = fr.id))
-             ORDER BY fr.company_id, fr.rowid",
-        )
-        .map_err(db_error)?;
-    let versions = params![
-        ANULACION_PAYLOAD_VERSION,
-        VOID_PENDING,
-        ANULACION_INCIDENCIA_PAYLOAD_VERSION
-    ];
-    let rows = stmt
-        .query_map(versions, |row| {
+    query_all(
+        conn,
+        "SELECT fr.id, fr.invoice_id, fr.company_id, fr.record_type, fr.generated_at
+         FROM fiscal_records fr
+         JOIN invoices i ON i.id = fr.invoice_id
+         WHERE (fr.record_type = 'Alta' AND NOT EXISTS (
+                  SELECT 1 FROM verifactu_submissions s
+                  JOIN fiscal_exports fe ON fe.id = s.fiscal_export_id
+                  WHERE s.invoice_id = fr.invoice_id AND fe.payload_version NOT IN (?1, ?3)
+                    AND s.status IN ('accepted', 'accepted_with_errors', 'rejected')))
+            OR (fr.record_type = 'Anulacion' AND i.status = ?2 AND NOT EXISTS (
+                  SELECT 1 FROM anulacion_outcomes ao WHERE ao.fiscal_record_id = fr.id))
+         ORDER BY fr.company_id, fr.rowid",
+        params![
+            ANULACION_PAYLOAD_VERSION,
+            VOID_PENDING,
+            ANULACION_INCIDENCIA_PAYLOAD_VERSION
+        ],
+        |row| {
             Ok(PendingRemision {
                 fiscal_record_id: row.get(0)?,
                 invoice_id: row.get(1)?,
@@ -867,9 +873,8 @@ pub fn pending_remision(conn: &Connection) -> Result<Vec<PendingRemision>, Strin
                 record_type: row.get(3)?,
                 generated_at: row.get(4)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }
 
 /// Exportación de alta ya registrada con ese hash (para reusar el XML de la cola).
@@ -878,7 +883,8 @@ pub fn alta_export_with_hash(
     invoice_id: &str,
     xml_sha256: &str,
 ) -> Result<Option<String>, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT id FROM fiscal_exports
          WHERE invoice_id = ?1 AND upper(payload_hash) = upper(?2)
            AND payload_version NOT IN (?3, ?4) AND status = 'xml_exported'
@@ -891,8 +897,6 @@ pub fn alta_export_with_hash(
         ],
         |row| row.get(0),
     )
-    .optional()
-    .map_err(db_error)
 }
 
 /// Exportación de la copia con `Incidencia=S` de la anulación, ya registrada con ese hash.
@@ -901,7 +905,8 @@ pub fn anulacion_incidencia_export_with_hash(
     invoice_id: &str,
     xml_sha256: &str,
 ) -> Result<Option<String>, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT id FROM fiscal_exports
          WHERE invoice_id = ?1 AND upper(payload_hash) = upper(?2)
            AND payload_version = ?3 AND status = 'xml_exported'
@@ -909,8 +914,6 @@ pub fn anulacion_incidencia_export_with_hash(
         params![invoice_id, xml_sha256, ANULACION_INCIDENCIA_PAYLOAD_VERSION],
         |row| row.get(0),
     )
-    .optional()
-    .map_err(db_error)
 }
 
 /// T9a: `true` si el registro pendiente va con `Incidencia=S` (Orden HAC/1177/2024,
@@ -970,14 +973,13 @@ pub fn remision_incidencia(
 
 /// Hora del último intento de remisión (evento `remision_attempted`), si lo hay.
 pub fn last_remision_attempt(conn: &Connection) -> Result<Option<String>, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT occurred_at FROM audit_events WHERE action = 'remision_attempted'
          ORDER BY occurred_at DESC, rowid DESC LIMIT 1",
         [],
         |row| row.get(0),
     )
-    .optional()
-    .map_err(db_error)
 }
 
 /// Última respuesta con `TiempoEsperaEnvio` para la empresa de la factura y ese
@@ -988,7 +990,8 @@ pub fn latest_verifactu_wait(
     invoice_id: &str,
     endpoint_name: &str,
 ) -> Result<Option<(String, i64)>, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT s.submitted_at, s.tiempo_espera_envio_seconds
          FROM verifactu_submissions s
          JOIN invoices i ON i.id = s.invoice_id
@@ -1000,8 +1003,6 @@ pub fn latest_verifactu_wait(
         params![invoice_id, endpoint_name],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
-    .optional()
-    .map_err(db_error)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1029,29 +1030,14 @@ pub struct RectifiedInvoiceLink {
     pub surcharge_cents: i64,
 }
 
-#[cfg(test)]
-pub fn latest_fiscal_record_hash_for_company(
-    conn: &Connection,
-    company_id: &str,
-) -> Result<Option<String>, String> {
-    conn.query_row(
-        "SELECT fiscal_hash FROM fiscal_records
-         WHERE company_id = ?1
-         ORDER BY generated_at DESC, rowid DESC
-         LIMIT 1",
-        params![company_id],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(db_error)
-}
-
 /// Cabeza de la cadena de la empresa: (`fiscal_hash`, `generated_at`) del último registro.
+/// Orden por texto válido solo porque `check_generated_at_after` lo garantiza; `rowid` desempata.
 pub fn latest_fiscal_record_head(
     conn: &Connection,
     company_id: &str,
 ) -> Result<Option<(String, String)>, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT fiscal_hash, generated_at FROM fiscal_records
          WHERE company_id = ?1
          ORDER BY generated_at DESC, rowid DESC
@@ -1059,38 +1045,44 @@ pub fn latest_fiscal_record_head(
         params![company_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
-    .optional()
-    .map_err(db_error)
+}
+
+/// Columnas de `previous_link_from_row` (`i` = factura, `c` = empresa); la huella va al final.
+const PREVIOUS_LINK_COLUMNS: &str =
+    "COALESCE(i.issuer_tax_id, c.tax_id), i.series, i.number, i.issued_at, i.num_serie";
+
+// Cada consulta exige `i.number` e `i.issued_at`: sin ellos no hay `IDFactura` que encadenar.
+fn previous_link_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PreviousInvoiceLink> {
+    Ok(PreviousInvoiceLink {
+        company_tax_id: row.get(0)?,
+        series: row.get(1)?,
+        number: row.get(2)?,
+        issued_at: row.get(3)?,
+        num_serie: row.get(4)?,
+        fiscal_hash: row.get(5)?,
+    })
 }
 
 pub fn latest_fiscal_record_link_for_company(
     conn: &Connection,
     company_id: &str,
 ) -> Result<Option<PreviousInvoiceLink>, String> {
-    conn.query_row(
-        "SELECT COALESCE(i.issuer_tax_id, c.tax_id), i.series, i.number, i.issued_at, fr.fiscal_hash, i.num_serie
-         FROM fiscal_records fr
-         JOIN invoices i ON i.id = fr.invoice_id
-         JOIN companies c ON c.id = fr.company_id
-         WHERE fr.company_id = ?1
-           AND i.number IS NOT NULL
-           AND i.issued_at IS NOT NULL
-         ORDER BY fr.generated_at DESC, fr.rowid DESC
-         LIMIT 1",
+    query_opt(
+        conn,
+        &format!(
+            "SELECT {PREVIOUS_LINK_COLUMNS}, fr.fiscal_hash
+             FROM fiscal_records fr
+             JOIN invoices i ON i.id = fr.invoice_id
+             JOIN companies c ON c.id = fr.company_id
+             WHERE fr.company_id = ?1
+               AND i.number IS NOT NULL
+               AND i.issued_at IS NOT NULL
+             ORDER BY fr.generated_at DESC, fr.rowid DESC
+             LIMIT 1"
+        ),
         params![company_id],
-        |row| {
-            Ok(PreviousInvoiceLink {
-                company_tax_id: row.get(0)?,
-                series: row.get(1)?,
-                number: row.get(2)?,
-                num_serie: row.get(5)?,
-                issued_at: row.get(3)?,
-                fiscal_hash: row.get(4)?,
-            })
-        },
+        previous_link_from_row,
     )
-    .optional()
-    .map_err(db_error)
 }
 
 pub fn previous_fiscal_record_link_for_invoice(
@@ -1098,32 +1090,24 @@ pub fn previous_fiscal_record_link_for_invoice(
     invoice_id: &str,
     record_type: &str,
 ) -> Result<Option<PreviousInvoiceLink>, String> {
-    conn.query_row(
-        "SELECT COALESCE(i.issuer_tax_id, c.tax_id), i.series, i.number, i.issued_at, prev.fiscal_hash, i.num_serie
-         FROM fiscal_records cur
-         JOIN fiscal_records prev ON prev.fiscal_hash = cur.previous_fiscal_hash
-         JOIN invoices i ON i.id = prev.invoice_id
-         JOIN companies c ON c.id = prev.company_id
-         WHERE cur.invoice_id = ?1
-           AND cur.record_type = ?2
-           AND i.number IS NOT NULL
-           AND i.issued_at IS NOT NULL
-         ORDER BY cur.generated_at DESC, cur.rowid DESC
-         LIMIT 1",
+    query_opt(
+        conn,
+        &format!(
+            "SELECT {PREVIOUS_LINK_COLUMNS}, prev.fiscal_hash
+             FROM fiscal_records cur
+             JOIN fiscal_records prev ON prev.fiscal_hash = cur.previous_fiscal_hash
+             JOIN invoices i ON i.id = prev.invoice_id
+             JOIN companies c ON c.id = prev.company_id
+             WHERE cur.invoice_id = ?1
+               AND cur.record_type = ?2
+               AND i.number IS NOT NULL
+               AND i.issued_at IS NOT NULL
+             ORDER BY cur.generated_at DESC, cur.rowid DESC
+             LIMIT 1"
+        ),
         params![invoice_id, record_type],
-        |row| {
-            Ok(PreviousInvoiceLink {
-                company_tax_id: row.get(0)?,
-                series: row.get(1)?,
-                number: row.get(2)?,
-                num_serie: row.get(5)?,
-                issued_at: row.get(3)?,
-                fiscal_hash: row.get(4)?,
-            })
-        },
+        previous_link_from_row,
     )
-    .optional()
-    .map_err(db_error)
 }
 
 /// Enlace al registro con huella `fiscal_hash`: lo que `previous_fiscal_record_link_for_invoice`
@@ -1132,34 +1116,26 @@ pub fn fiscal_record_link_by_hash(
     conn: &Connection,
     fiscal_hash: &str,
 ) -> Result<Option<PreviousInvoiceLink>, String> {
-    conn.query_row(
-        "SELECT COALESCE(i.issuer_tax_id, c.tax_id), i.series, i.number, i.issued_at, prev.fiscal_hash, i.num_serie
-         FROM fiscal_records prev
-         JOIN invoices i ON i.id = prev.invoice_id
-         JOIN companies c ON c.id = prev.company_id
-         WHERE prev.fiscal_hash = ?1
-           AND i.number IS NOT NULL
-           AND i.issued_at IS NOT NULL
-         LIMIT 1",
+    query_opt(
+        conn,
+        &format!(
+            "SELECT {PREVIOUS_LINK_COLUMNS}, prev.fiscal_hash
+             FROM fiscal_records prev
+             JOIN invoices i ON i.id = prev.invoice_id
+             JOIN companies c ON c.id = prev.company_id
+             WHERE prev.fiscal_hash = ?1
+               AND i.number IS NOT NULL
+               AND i.issued_at IS NOT NULL
+             LIMIT 1"
+        ),
         params![fiscal_hash],
-        |row| {
-            Ok(PreviousInvoiceLink {
-                company_tax_id: row.get(0)?,
-                series: row.get(1)?,
-                number: row.get(2)?,
-                num_serie: row.get(5)?,
-                issued_at: row.get(3)?,
-                fiscal_hash: row.get(4)?,
-            })
-        },
+        previous_link_from_row,
     )
-    .optional()
-    .map_err(db_error)
 }
 
 /// Carpeta de datos de la app vista desde la base: la base vive en `<datos>/cumplefactura.sqlite3`
 /// (`init_app_state`). `None` en bases en memoria (tests).
-fn data_dir_of(conn: &Connection) -> Option<std::path::PathBuf> {
+pub(super) fn data_dir_of(conn: &Connection) -> Option<std::path::PathBuf> {
     conn.path()
         .filter(|path| !path.is_empty())
         .and_then(|path| {
@@ -1231,7 +1207,8 @@ pub fn rectified_invoice_link(
     conn: &Connection,
     invoice_id: &str,
 ) -> Result<RectifiedInvoiceLink, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT COALESCE(i.issuer_tax_id, c.tax_id), i.series, i.number, i.issued_at, i.taxable_base_cents, i.tax_cents, i.num_serie,
                 (SELECT COALESCE(SUM(l.surcharge_cents), 0) FROM invoice_lines l WHERE l.invoice_id = i.id)
          FROM invoices i
@@ -1253,9 +1230,7 @@ pub fn rectified_invoice_link(
                 surcharge_cents: row.get(7)?,
             })
         },
-    )
-    .optional()
-    .map_err(db_error)?
+    )?
     .ok_or_else(|| format!("rectified invoice not found or not issued: {invoice_id}"))
 }
 
@@ -1263,37 +1238,29 @@ pub fn previous_issued_invoice_link(
     conn: &Connection,
     invoice_id: &str,
 ) -> Result<Option<PreviousInvoiceLink>, String> {
-    conn.query_row(
-        "SELECT COALESCE(p.issuer_tax_id, c.tax_id), p.series, p.number, p.issued_at, p.fiscal_hash, p.num_serie
-         FROM invoices cur
-         JOIN invoices p ON p.company_id = cur.company_id
-         JOIN companies c ON c.id = p.company_id
-         WHERE cur.id = ?1
-           AND p.id <> cur.id
-           AND p.status = 'Issued'
-           AND p.number IS NOT NULL
-           AND p.issued_at IS NOT NULL
-           AND p.fiscal_hash IS NOT NULL
-           AND (
-                p.issued_at < cur.issued_at
-                OR (p.issued_at = cur.issued_at AND p.rowid < cur.rowid)
-           )
-         ORDER BY p.issued_at DESC, p.rowid DESC
-         LIMIT 1",
+    query_opt(
+        conn,
+        &format!(
+            "SELECT {PREVIOUS_LINK_COLUMNS}, i.fiscal_hash
+             FROM invoices cur
+             JOIN invoices i ON i.company_id = cur.company_id
+             JOIN companies c ON c.id = i.company_id
+             WHERE cur.id = ?1
+               AND i.id <> cur.id
+               AND i.status = 'Issued'
+               AND i.number IS NOT NULL
+               AND i.issued_at IS NOT NULL
+               AND i.fiscal_hash IS NOT NULL
+               AND (
+                    i.issued_at < cur.issued_at
+                    OR (i.issued_at = cur.issued_at AND i.rowid < cur.rowid)
+               )
+             ORDER BY i.issued_at DESC, i.rowid DESC
+             LIMIT 1"
+        ),
         params![invoice_id],
-        |row| {
-            Ok(PreviousInvoiceLink {
-                company_tax_id: row.get(0)?,
-                series: row.get(1)?,
-                number: row.get(2)?,
-                num_serie: row.get(5)?,
-                issued_at: row.get(3)?,
-                fiscal_hash: row.get(4)?,
-            })
-        },
+        previous_link_from_row,
     )
-    .optional()
-    .map_err(db_error)
 }
 
 pub(super) fn insert_fiscal_record_tx(

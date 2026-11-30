@@ -110,7 +110,13 @@ pub fn validate_restore_source(path: &str) -> Result<(), String> {
 }
 
 /// Escribe solo si el destino no existe; crea directorios padre si hace falta.
-pub(crate) fn write_new_file(path: &str, contents: &str) -> Result<(), String> {
+pub(crate) fn write_new_file(path: &str, contents: impl AsRef<[u8]>) -> Result<(), String> {
+    let target = new_target(path)?;
+    fs::write(target, contents).map_err(|err| format!("export write error: {err}"))
+}
+
+/// Destino nuevo: error si `path` ya existe; crea sus carpetas. Único sitio que lo comprueba.
+pub(crate) fn new_target(path: &str) -> Result<&Path, String> {
     let target = Path::new(path);
     if target.exists() {
         return Err("target file already exists".to_string());
@@ -118,7 +124,7 @@ pub(crate) fn write_new_file(path: &str, contents: &str) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("export directory error: {err}"))?;
     }
-    fs::write(target, contents).map_err(|err| format!("export write error: {err}"))
+    Ok(target)
 }
 
 /// Escapa celdas CSV (comillas si hay coma/comilla/salto).

@@ -1,4 +1,7 @@
 //! Catálogo producto/servicio (SKU, precios, IVA/IRPF/dto).
+//!
+//! Importes en céntimos y tipos en puntos básicos (2100 = 21 %), entre 0 y 10000. El SKU se
+//! guarda en mayúsculas ASCII; sin `id` se crea un producto nuevo con UUID v4.
 
 use super::require;
 use chrono::Utc;

@@ -1,4 +1,7 @@
-//! Catálogo de productos y servicios por empresa.
+//! Catálogo de productos y servicios por empresa (`products`): alta o edición por `id` y listado.
+//!
+//! Solo rellena líneas en la interfaz: las facturas copian precio y tipos en `invoice_lines`, así
+//! que cambiar o desactivar un producto no altera ninguna factura ya guardada.
 
 use super::*;
 
@@ -43,18 +46,16 @@ pub fn upsert_product(conn: &Connection, product: &Product) -> Result<(), String
 
 pub fn list_products(conn: &Connection, company_id: &str) -> Result<Vec<Product>, String> {
     require_company(conn, company_id)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, company_id, sku, name, description, kind, unit_price_cents,
-                    tax_rate_basis_points, withholding_rate_basis_points, discount_rate_basis_points,
-                    active, updated_at
-             FROM products
-             WHERE company_id = ?1
-             ORDER BY active DESC, updated_at DESC, name ASC",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(params![company_id], |row| {
+    query_all(
+        conn,
+        "SELECT id, company_id, sku, name, description, kind, unit_price_cents,
+                tax_rate_basis_points, withholding_rate_basis_points, discount_rate_basis_points,
+                active, updated_at
+         FROM products
+         WHERE company_id = ?1
+         ORDER BY active DESC, updated_at DESC, name ASC",
+        params![company_id],
+        |row| {
             let kind: String = row.get(5)?;
             Ok(Product {
                 id: row.get(0)?,
@@ -73,7 +74,6 @@ pub fn list_products(conn: &Connection, company_id: &str) -> Result<Vec<Product>
                 active: row.get::<_, i64>(10)? == 1,
                 updated_at: row.get(11)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }

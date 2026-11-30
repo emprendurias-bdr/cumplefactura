@@ -9,7 +9,7 @@
 //! (`payment_required`), y no se puede borrar el último cobro de una proforma `paid`.
 
 use super::*;
-use chrono::{Local, Utc};
+use chrono::Utc;
 
 const METHODS: [&str; 6] = [
     "transferencia",
@@ -62,10 +62,6 @@ pub fn payment_status(
     }
 }
 
-pub(crate) fn today_iso() -> String {
-    Local::now().date_naive().format("%Y-%m-%d").to_string()
-}
-
 pub fn register_payment(conn: &mut Connection, input: PaymentInput) -> Result<Payment, String> {
     let invoice_id = clean_optional(input.invoice_id);
     let document_id = clean_optional(input.commercial_document_id);
@@ -82,15 +78,13 @@ pub fn register_payment(conn: &mut Connection, input: PaymentInput) -> Result<Pa
     let tx = write_tx(conn)?;
     let (entity_type, entity_id, total, paid) = match (&invoice_id, &document_id) {
         (Some(id), _) => {
-            let (status, total): (String, i64) = tx
-                .query_row(
-                    "SELECT status, total_cents FROM invoices WHERE id = ?1",
-                    params![id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .map_err(db_error)?
-                .ok_or_else(|| "not_found".to_string())?;
+            let (status, total): (String, i64) = query_opt(
+                &tx,
+                "SELECT status, total_cents FROM invoices WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .ok_or_else(|| "not_found".to_string())?;
             // Un borrador solo recibe cobros heredados de su proforma. Con la anulación rechazada
             // por la AEAT la factura sigue vigente y se cobra igual.
             if !matches!(status.as_str(), "Issued" | "Rectified" | "VoidRejected") {
@@ -99,15 +93,13 @@ pub fn register_payment(conn: &mut Connection, input: PaymentInput) -> Result<Pa
             ("invoice", id, total, invoice_paid_cents(&tx, id)?)
         }
         (None, Some(id)) => {
-            let (kind, status, total): (String, String, i64) = tx
-                .query_row(
-                    "SELECT kind, status, total_cents FROM commercial_documents WHERE id = ?1",
-                    params![id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()
-                .map_err(db_error)?
-                .ok_or_else(|| "not_found".to_string())?;
+            let (kind, status, total): (String, String, i64) = query_opt(
+                &tx,
+                "SELECT kind, status, total_cents FROM commercial_documents WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?
+            .ok_or_else(|| "not_found".to_string())?;
             if kind != "proforma" || !matches!(status.as_str(), "sent" | "paid") {
                 return Err("payment_not_allowed".to_string());
             }
@@ -148,6 +140,7 @@ pub fn register_payment(conn: &mut Connection, input: PaymentInput) -> Result<Pa
         ],
     )
     .map_err(db_error)?;
+    // Se guarda el hash de este texto con `|`: no reformatear (los eventos ya guardados lo fijan).
     let payload = format!(
         "{}|{}|{}|{}",
         payment.id, payment.amount_cents, payment.paid_at, payment.method
@@ -165,16 +158,14 @@ pub fn list_payments(
     if invoice_id.is_some() == commercial_document_id.is_some() {
         return Err("validation_error:target".to_string());
     }
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, invoice_id, commercial_document_id, amount_cents, paid_at, method, reference, created_at
-             FROM invoice_payments
-             WHERE (?1 IS NOT NULL AND invoice_id = ?1) OR (?2 IS NOT NULL AND commercial_document_id = ?2)
-             ORDER BY paid_at, created_at",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(params![invoice_id, commercial_document_id], |row| {
+    query_all(
+        conn,
+        "SELECT id, invoice_id, commercial_document_id, amount_cents, paid_at, method, reference, created_at
+         FROM invoice_payments
+         WHERE (?1 IS NOT NULL AND invoice_id = ?1) OR (?2 IS NOT NULL AND commercial_document_id = ?2)
+         ORDER BY paid_at, created_at",
+        params![invoice_id, commercial_document_id],
+        |row| {
             Ok(Payment {
                 id: row.get(0)?,
                 invoice_id: row.get(1)?,
@@ -185,22 +176,19 @@ pub fn list_payments(
                 reference: row.get(6)?,
                 created_at: row.get(7)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }
 
 pub fn delete_payment(conn: &mut Connection, payment_id: &str) -> Result<(), String> {
     let tx = write_tx(conn)?;
-    let (invoice_id, document_id): (Option<String>, Option<String>) = tx
-        .query_row(
-            "SELECT invoice_id, commercial_document_id FROM invoice_payments WHERE id = ?1",
-            params![payment_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(db_error)?
-        .ok_or_else(|| "not_found".to_string())?;
+    let (invoice_id, document_id): (Option<String>, Option<String>) = query_opt(
+        &tx,
+        "SELECT invoice_id, commercial_document_id FROM invoice_payments WHERE id = ?1",
+        params![payment_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?
+    .ok_or_else(|| "not_found".to_string())?;
     if let Some(document_id) = &document_id {
         let status: String = tx
             .query_row(
@@ -279,57 +267,6 @@ pub(crate) fn document_paid_cents(conn: &Connection, document_id: &str) -> Resul
         params![document_id],
         |row| row.get(0),
     )
-    .map_err(db_error)
-}
-
-/// Evento operativo encadenado al último hash (mismo formato que el resto de módulos).
-pub(crate) fn operational_audit(
-    conn: &Connection,
-    entity_type: &str,
-    entity_id: &str,
-    action: &str,
-    payload: &str,
-) -> Result<(), String> {
-    let event = AuditEvent::operational(
-        entity_type,
-        entity_id,
-        action,
-        fiscal_contract::sha256_hex(payload.as_bytes()),
-        latest_audit_hash(conn)?,
-    );
-    insert_audit_event(conn, &event)
-}
-
-/// Añade `event` al final de la cadena de auditoría. Exige una transacción abierta
-/// (`write_tx`): el cambio auditado y su evento se confirman juntos o ninguno. Dentro
-/// de ella el último hash no puede moverse; si `previous_hash` no es el último, el
-/// evento se preparó antes que otro y se rechaza en vez de bifurcar la cadena.
-pub(crate) fn insert_audit_event(conn: &Connection, event: &AuditEvent) -> Result<(), String> {
-    if conn.is_autocommit() {
-        return Err("audit_requires_transaction".to_string());
-    }
-    if event.previous_hash != latest_audit_hash(conn)? {
-        return Err(
-            "audit_chain_moved: otro proceso escribió en la auditoría; repite la operación"
-                .to_string(),
-        );
-    }
-    conn.execute(
-        "INSERT INTO audit_events (id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            event.id,
-            event.entity_type,
-            event.entity_id,
-            event.action,
-            event.actor,
-            event.occurred_at,
-            event.payload_hash,
-            event.previous_hash,
-            event.chain_hash(),
-        ],
-    )
-    .map(|_| ())
     .map_err(db_error)
 }
 

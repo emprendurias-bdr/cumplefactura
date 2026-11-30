@@ -70,6 +70,7 @@ pub fn verify(conn: &Connection) -> Result<FiscalChainVerification, String> {
     last_hash_by_company.sort_by(|a, b| a.company_id.cmp(&b.company_id));
 
     Ok(FiscalChainVerification {
+        // Cualquier incidencia, también un aviso, invalida: basta para que se deshaga una restauración.
         valid: issues.is_empty(),
         total_records: records.len(),
         audit_total_events,
@@ -368,12 +369,9 @@ fn push_issue(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::tests::{company, customer};
+    use crate::db::tests::{company, draft_input, seeded_conn};
     use crate::domain::company::Company;
-    use crate::domain::invoice::{
-        Invoice, InvoiceDraftInput, InvoiceIssueInput, InvoiceKind, InvoiceLineInput,
-    };
-    use crate::domain::tax::TerritoryFlag;
+    use crate::domain::invoice::{Invoice, InvoiceIssueInput};
     use crate::services::audit::AuditEvent;
     use rusqlite::{params, Connection};
 
@@ -384,30 +382,7 @@ mod tests {
         issued_at: &str,
     ) -> Invoice {
         let input = InvoiceIssueInput {
-            draft: InvoiceDraftInput {
-                company_id,
-                customer_id,
-                fiscal_year: 2026,
-                series: "A".to_string(),
-                number: None,
-                kind: InvoiceKind::Complete,
-                territory_flags: vec![TerritoryFlag::CommonTerritory, TerritoryFlag::VeriFactu],
-                lines: vec![InvoiceLineInput {
-                    description: "Servicio".to_string(),
-                    quantity: 1,
-                    unit_price_cents: 10_000,
-                    discount_rate_basis_points: None,
-                    tax_rate_basis_points: 2_100,
-                    withholding_rate_basis_points: None,
-                    price_pending: None,
-                    vat_treatment: Default::default(),
-                    surcharge_rate_basis_points: None,
-                }],
-                rectifies_invoice_id: None,
-                rectification_reason_code: None,
-                rectification_method: None,
-                notes: String::new(),
-            },
+            draft: draft_input(company_id, customer_id),
             number,
             issued_at: issued_at.to_string(),
             actor: "tester".to_string(),
@@ -455,11 +430,7 @@ mod tests {
 
     #[test]
     fn verifies_valid_alta_anulacion_chain() {
-        let mut conn = db::test_conn();
-        let company = company();
-        let customer = customer();
-        db::insert_company(&conn, &company).expect("company");
-        db::upsert_customer(&conn, &customer).expect("customer");
+        let (mut conn, company, customer) = seeded_conn();
 
         let invoice = issued_invoice(
             company.id.clone(),
@@ -488,16 +459,18 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         std::fs::write(&target, "<xml/>").expect("xml evidence");
-        db::insert_anulacion_record(
-            &mut conn,
-            &invoice.id,
-            &anulacion_hash,
-            Some(&alta_hash),
-            generated_at,
-            target.to_str().expect("utf8"),
-            &event,
-            "Factura duplicada",
-        )
+        db::audited(&conn, |tx| {
+            db::insert_anulacion_record_tx(
+                tx,
+                &invoice.id,
+                &anulacion_hash,
+                Some(&alta_hash),
+                generated_at,
+                target.to_str().expect("utf8"),
+                &event,
+                "Factura duplicada",
+            )
+        })
         .expect("insert anulacion");
 
         let result = verify(&conn).expect("verify");
@@ -510,11 +483,7 @@ mod tests {
 
     #[test]
     fn detects_row_tampering_in_both_chains() {
-        let mut conn = db::test_conn();
-        let company = company();
-        let customer = customer();
-        db::insert_company(&conn, &company).expect("company");
-        db::upsert_customer(&conn, &customer).expect("customer");
+        let (mut conn, company, customer) = seeded_conn();
         let invoice = issued_invoice(
             company.id.clone(),
             customer.id.clone(),
@@ -582,9 +551,10 @@ mod tests {
 
     /// Evento de auditoría como lo guardan los comandos: dentro de `write_tx`.
     fn audit_company(conn: &Connection, company: &Company, action: &str) {
-        let tx = db::write_tx(conn).expect("tx");
-        db::audit_change(&tx, "company", &company.id, action, company).expect("audit change");
-        tx.commit().expect("commit");
+        db::audited(conn, |tx| {
+            db::audit_change(tx, "company", &company.id, action, company)
+        })
+        .expect("audit change");
     }
 
     #[test]
@@ -622,11 +592,7 @@ mod tests {
 
     #[test]
     fn detects_truncated_audit_tail() {
-        let mut conn = db::test_conn();
-        let company = company();
-        let customer = customer();
-        db::insert_company(&conn, &company).expect("company");
-        db::upsert_customer(&conn, &customer).expect("customer");
+        let (mut conn, company, customer) = seeded_conn();
         let invoice = issued_invoice(
             company.id.clone(),
             customer.id.clone(),
@@ -653,11 +619,7 @@ mod tests {
 
     #[test]
     fn detects_invoice_tampering_after_fiscal_record() {
-        let mut conn = db::test_conn();
-        let company = company();
-        let customer = customer();
-        db::insert_company(&conn, &company).expect("company");
-        db::upsert_customer(&conn, &customer).expect("customer");
+        let (mut conn, company, customer) = seeded_conn();
         let invoice = issued_invoice(
             company.id.clone(),
             customer.id.clone(),
@@ -683,11 +645,7 @@ mod tests {
 
     #[test]
     fn detects_broken_previous_hash_link() {
-        let mut conn = db::test_conn();
-        let company = company();
-        let customer = customer();
-        db::insert_company(&conn, &company).expect("company");
-        db::upsert_customer(&conn, &customer).expect("customer");
+        let (mut conn, company, customer) = seeded_conn();
         let first = issued_invoice(
             company.id.clone(),
             customer.id.clone(),

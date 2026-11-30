@@ -10,6 +10,7 @@
 use crate::db::{InvoicePdfData, PreviousInvoiceLink};
 use crate::domain::fabricante;
 use crate::domain::tax::VatTreatment;
+use crate::services::export;
 use chrono::{DateTime, Datelike};
 use std::collections::BTreeMap;
 use std::fs;
@@ -57,29 +58,6 @@ impl VerifactuXsdAssets {
     }
 }
 
-/// Genera XML Alta y lo escribe en un path nuevo (sin validar XSD).
-pub fn write_verifactu_xml_draft(
-    target_path: &str,
-    invoice: &InvoicePdfData,
-    previous: Option<&PreviousInvoiceLink>,
-) -> Result<(), String> {
-    let xml = build_verifactu_xml_draft(invoice, previous)?;
-    write_xml(target_path, xml)
-}
-
-/// Persistencia fail-safe: no sobrescribe; crea padres si faltan.
-fn write_xml(target_path: &str, xml: String) -> Result<(), String> {
-    let path = PathBuf::from(target_path);
-    if path.exists() {
-        return Err("target XML already exists".to_string());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("XML directory error: {err}"))?;
-    }
-
-    fs::write(path, xml).map_err(|err| format!("XML write error: {err}"))
-}
-
 /// N4: copia archivada del registro, `<app_data>/registros/<año>/<NIF>_<NumSerieFactura>-<tipo>.xml`
 /// (RD 1007/2023 art. 8.2.c: conservar los registros generados). El NIF separa empresas con la misma
 /// serie; lo que no sea letra, dígito, `-`, `_` o `.` (p. ej. el `/` de `F2026/0012`) pasa a `_`.
@@ -115,6 +93,7 @@ pub fn archive_xml_path(
 
 /// Escribe la copia archivada. Nunca sobrescribe: la ruta sale de `db::free_archive_path`, y si
 /// aun así existe (otra copia de la app escribiendo a la vez) falla en vez de pisar un registro.
+/// No usa `export::write_new_file`: aquí `create_new` cierra la carrera entre comprobar y escribir.
 pub fn write_archive_xml(path: &Path, xml: &str) -> Result<(), String> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -135,13 +114,21 @@ pub fn write_verifactu_xml_draft_validated(
     previous: Option<&PreviousInvoiceLink>,
     assets: &VerifactuXsdAssets,
 ) -> Result<(), String> {
-    write_verifactu_xml_draft(target_path, invoice, previous)?;
-    let path = PathBuf::from(target_path);
-    if let Err(err) = validate_verifactu_xml_file(&path, assets) {
-        let _ = fs::remove_file(&path);
-        return Err(err);
-    }
-    Ok(())
+    let xml = build_verifactu_xml_draft(invoice, previous)?;
+    write_validated(target_path, xml, assets)
+}
+
+/// Escribe `xml` en un fichero nuevo y lo valida contra el XSD; si no valida, lo borra.
+fn write_validated(
+    target_path: &str,
+    xml: String,
+    assets: &VerifactuXsdAssets,
+) -> Result<(), String> {
+    export::write_new_file(target_path, xml)?;
+    let path = Path::new(target_path);
+    validate_verifactu_xml_file(path, assets).inspect_err(|_| {
+        let _ = fs::remove_file(path);
+    })
 }
 
 /// Anulación + validación XSD (requiere enlace a registro previo).
@@ -154,13 +141,7 @@ pub fn write_verifactu_anulacion_xml_draft_validated(
     assets: &VerifactuXsdAssets,
 ) -> Result<(), String> {
     let xml = build_verifactu_anulacion_xml_draft(invoice, previous, generated_at, flags)?;
-    write_xml(target_path, xml)?;
-    let path = PathBuf::from(target_path);
-    if let Err(err) = validate_verifactu_xml_file(&path, assets) {
-        let _ = fs::remove_file(&path);
-        return Err(err);
-    }
-    Ok(())
+    write_validated(target_path, xml, assets)
 }
 
 /// Invoca el validador PowerShell local contra el XSD bundled.
@@ -500,6 +481,7 @@ impl AltaHash<'_> {
             ("TipoFactura", self.invoice_type),
             ("CuotaTotal", self.tax_total),
             ("ImporteTotal", self.invoice_total),
+            // La huella previa va en mayúsculas como la emite `aeat_hash`, aunque llegue en minúsculas.
             ("Huella", &self.previous_hash.unwrap_or("").to_uppercase()),
             ("FechaHoraHusoGenRegistro", self.generated_at),
         ])
@@ -569,6 +551,7 @@ impl AnulacionHash<'_> {
 fn aeat_hash(fields: &[(&str, &str)]) -> String {
     let material = fields
         .iter()
+        // `trim`: la especificación de huella quita los espacios iniciales y finales de cada valor.
         .map(|(name, value)| format!("{name}={}", value.trim()))
         .collect::<Vec<_>>()
         .join("&");

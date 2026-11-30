@@ -921,7 +921,10 @@ fn escenario() -> Escenario {
             Some(link) => Some(link),
             None => db::previous_issued_invoice_link(conn, id)?,
         };
-        verifactu::write_verifactu_xml_draft(path, &data, previous.as_ref())
+        export::write_new_file(
+            path,
+            verifactu::build_verifactu_xml_draft(&data, previous.as_ref())?,
+        )
     };
     let validate = |_: &Path| -> Result<(), String> { Ok(()) };
     let xml_dir = dir.join("remision");

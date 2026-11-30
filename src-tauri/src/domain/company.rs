@@ -1,4 +1,7 @@
 //! Empresa emisora y series de numeración (resolución de código / preview).
+//!
+//! La serie resuelta es el código más el año si `include_year` (`A` → `A2026`); el número visible
+//! (`NumSerieFactura`) lo forma solo `format_invoice_number` con separador y relleno de la serie.
 
 use super::require;
 use super::tax_id::validate_spanish_tax_id;

@@ -315,14 +315,12 @@ pub fn verifactu_xml_draft_export(
             Ok(())
         },
         |tx, _| {
-            let export = verifactu_submit::record_xml_export(
+            verifactu_submit::record_xml_export_audited(
                 tx,
                 &invoice_id,
                 &target_path,
                 verifactu_submit::PAYLOAD_VERSION,
-            )?;
-            db::audit_change(tx, "invoice", &invoice_id, "xml_exported", &export)?;
-            Ok(export)
+            )
         },
     )?;
 
@@ -371,6 +369,7 @@ pub fn verifactu_xml_anulacion_draft_export(
         return Err("anulacion requires an issued invoice fiscal_hash".to_string());
     }
     // N4: hora local con desfase, nunca anterior al último registro de la empresa.
+    // La cabeza se lee fuera de la transacción; `insert_anulacion_record_tx` la revalida dentro.
     let generated_at = verifactu::generated_at_now();
     let head = db::latest_fiscal_record_head(&conn, &invoice.company_id)?;
     verifactu::check_generated_at_after(head.as_ref().map(|(_, at)| at.as_str()), &generated_at)?;
@@ -440,14 +439,12 @@ pub fn verifactu_xml_anulacion_draft_export(
                 &audit_event,
                 &reason,
             )?;
-            let export = verifactu_submit::record_xml_export(
+            verifactu_submit::record_xml_export_audited(
                 tx,
                 &invoice_id,
                 &target_path,
                 db::ANULACION_PAYLOAD_VERSION,
-            )?;
-            db::audit_change(tx, "invoice", &invoice_id, "xml_exported", &export)?;
-            Ok(export)
+            )
         },
     );
     // Sin registro no debe quedar copia archivada (el exportado ya lo borra `audited_file_export`).
@@ -580,14 +577,14 @@ pub fn verifactu_pending_anulacion(
 ) -> Result<Option<PendingAnulacion>, String> {
     require("invoice_id", &invoice_id)?;
     let conn = state.lock()?;
-    Ok(db::pending_anulacion_export(&conn, &invoice_id)?.map(
-        |(export_id, xml_path, xml_sha256)| PendingAnulacion {
+    Ok(
+        db::pending_anulacion_export(&conn, &invoice_id)?.map(|export| PendingAnulacion {
             invoice_id,
-            export_id,
-            xml_path,
-            xml_sha256,
-        },
-    ))
+            export_id: export.export_id,
+            xml_path: export.xml_path,
+            xml_sha256: export.xml_sha256,
+        }),
+    )
 }
 
 /// Rechazo de la última anulación de la factura (códigos de la AEAT y si se propone
@@ -742,9 +739,9 @@ fn record_restore_event(
     action: &str,
     payload: &serde_json::Value,
 ) -> Result<(), String> {
-    let tx = db::write_tx(conn)?;
-    db::audit_change(&tx, "backup", source_sha256, action, payload)?;
-    tx.commit().map_err(|err| err.to_string())
+    db::audited(conn, |tx| {
+        db::audit_change(tx, "backup", source_sha256, action, payload)
+    })
 }
 
 /// SHA-256 (hex) del fichero en `path`, sin cargarlo entero en memoria.

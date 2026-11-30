@@ -29,26 +29,27 @@ pub fn app_settings_update(
     }
     let conn = state.lock()?;
     // S2b: cambio y eventos en una sola transacción IMMEDIATE.
-    let tx = db::write_tx(&conn)?;
-    let before = db::get_app_settings(&tx)?;
-    let settings = db::update_app_settings(&tx, input)?;
-    db::audit_change(&tx, "app_settings", "app", "settings_updated", &settings)?;
-    let sending = |s: &AppSettings| (s.aeat_sending_enabled, s.verifactu_environment.clone());
-    let sending_changed = sending(&before) != sending(&settings);
-    if sending_changed {
-        db::audit_change(
-            &tx,
-            "app_settings",
-            "app",
-            "aeat_sending_changed",
-            &serde_json::json!({
-                "aeat_sending_enabled": settings.aeat_sending_enabled,
-                "verifactu_environment": settings.verifactu_environment,
-                "endpoint_name": settings.effective_endpoint().as_str(),
-            }),
-        )?;
-    }
-    tx.commit().map_err(|err| err.to_string())?;
+    let (settings, sending_changed) = db::audited(&conn, |tx| {
+        let before = db::get_app_settings(tx)?;
+        let settings = db::update_app_settings(tx, input)?;
+        db::audit_change(tx, "app_settings", "app", "settings_updated", &settings)?;
+        let sending = |s: &AppSettings| (s.aeat_sending_enabled, s.verifactu_environment.clone());
+        let sending_changed = sending(&before) != sending(&settings);
+        if sending_changed {
+            db::audit_change(
+                tx,
+                "app_settings",
+                "app",
+                "aeat_sending_changed",
+                &serde_json::json!({
+                    "aeat_sending_enabled": settings.aeat_sending_enabled,
+                    "verifactu_environment": settings.verifactu_environment,
+                    "endpoint_name": settings.effective_endpoint().as_str(),
+                }),
+            )?;
+        }
+        Ok((settings, sending_changed))
+    })?;
     if sending_changed {
         // Sin la base bloqueada: `SidecarManager::client` toma su lock y luego el de la base.
         drop(conn);

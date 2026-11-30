@@ -145,6 +145,7 @@ impl SidecarManager {
         if let Some(dead) = guard.take() {
             stop(dead);
         }
+        // `launch` lee la base con este lock tomado: orden fijo sidecar → base (nunca al revés).
         let running = spawn(&launch()?)?;
         let client = running.client.clone();
         *guard = Some(running);

@@ -65,6 +65,7 @@ pub fn restore_database(conn: &mut Connection, source: &Path) -> Result<RestoreO
     if source.canonicalize().ok() == db_path.canonicalize().ok() {
         return Err("backup_source_is_active_database".to_string());
     }
+    // Segunda validación a propósito (`backup_restore` ya validó): no depende del llamante.
     validate_backup_file(source)?;
 
     let safety = db_path
@@ -146,11 +147,7 @@ pub fn xml_archive_backup_dir(backup_path: &Path) -> PathBuf {
 /// el XML archivado es el registro tal como se generó (RD 1007/2023 art. 8.2.c) y regenerarlo con
 /// otra versión de la app cambiaría, p. ej., `SistemaInformatico`.
 pub fn backup_xml_archive(conn: &Connection, backup_path: &Path) -> Result<usize, String> {
-    let Some(source) = conn
-        .path()
-        .filter(|path| !path.is_empty())
-        .and_then(|path| Path::new(path).parent().map(|dir| dir.join("registros")))
-    else {
+    let Some(source) = data_dir_of(conn).map(|dir| dir.join("registros")) else {
         return Ok(0);
     };
     if !source.is_dir() {

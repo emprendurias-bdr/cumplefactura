@@ -53,8 +53,42 @@ pub(crate) fn customer() -> Customer {
     })
 }
 
+/// Base en memoria con `company()` y `customer()` ya guardados.
+pub(crate) fn seeded_conn() -> (Connection, Company, Customer) {
+    let conn = test_conn();
+    let company = company();
+    let customer = customer();
+    insert_company(&conn, &company).expect("company insert");
+    upsert_customer(&conn, &customer).expect("customer upsert");
+    (conn, company, customer)
+}
+
+/// Línea de una unidad, sin descuento, retención ni recargo, calificada S1.
+pub(crate) fn line(
+    description: &str,
+    unit_price_cents: i64,
+    tax_rate_basis_points: i32,
+) -> InvoiceLineInput {
+    InvoiceLineInput {
+        description: description.to_string(),
+        quantity: 1,
+        unit_price_cents,
+        discount_rate_basis_points: None,
+        tax_rate_basis_points,
+        withholding_rate_basis_points: None,
+        price_pending: None,
+        vat_treatment: Default::default(),
+        surcharge_rate_basis_points: None,
+    }
+}
+
 pub(crate) fn invoice(company_id: String, customer_id: String) -> Invoice {
-    Invoice::draft(InvoiceDraftInput {
+    Invoice::draft(draft_input(company_id, customer_id)).expect("draft")
+}
+
+/// Entrada de `invoice()`: serie A de 2026, una línea de 100 € al 21 %.
+pub(crate) fn draft_input(company_id: String, customer_id: String) -> InvoiceDraftInput {
+    InvoiceDraftInput {
         company_id,
         customer_id,
         fiscal_year: 2026,
@@ -62,32 +96,17 @@ pub(crate) fn invoice(company_id: String, customer_id: String) -> Invoice {
         number: None,
         kind: InvoiceKind::Complete,
         territory_flags: vec![TerritoryFlag::CommonTerritory, TerritoryFlag::VeriFactu],
-        lines: vec![InvoiceLineInput {
-            description: "Servicio".to_string(),
-            quantity: 1,
-            unit_price_cents: 10_000,
-            discount_rate_basis_points: None,
-            tax_rate_basis_points: 2_100,
-            withholding_rate_basis_points: None,
-            price_pending: None,
-            vat_treatment: Default::default(),
-            surcharge_rate_basis_points: None,
-        }],
+        lines: vec![line("Servicio", 10_000, 2_100)],
         rectifies_invoice_id: None,
         rectification_reason_code: None,
         rectification_method: None,
         notes: String::new(),
-    })
-    .expect("draft")
+    }
 }
 
 #[test]
 fn persists_company_customer_and_invoice_draft() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
     let invoice = invoice(company.id.clone(), customer.id.clone());
     insert_invoice_draft(&mut conn, &invoice).expect("invoice draft insert");
 
@@ -118,24 +137,23 @@ fn audit_events_are_append_only() {
 }
 #[test]
 fn lists_persisted_records() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
     let invoice = invoice(company.id.clone(), customer.id.clone());
     insert_invoice_draft(&mut conn, &invoice).expect("invoice draft insert");
 
     assert_eq!(list_companies(&conn).expect("companies").len(), 1);
     assert_eq!(list_customers(&conn).expect("customers").len(), 1);
-    assert_eq!(list_invoices(&conn).expect("invoices").len(), 1);
+    assert_eq!(
+        list_invoices_filtered(&conn, Default::default())
+            .expect("invoices")
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn filters_invoices_by_series_kind_status_and_search() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
+    let (mut conn, company, customer) = seeded_conn();
     let other_customer = Customer::from_input(CustomerInput {
         id: None,
         display_name: "Alquileres Norte".to_string(),
@@ -148,8 +166,6 @@ fn filters_invoices_by_series_kind_status_and_search() {
         country_code: "ES".to_string(),
         id_type: None,
     });
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
     upsert_customer(&conn, &other_customer).expect("other customer upsert");
 
     let complete = invoice(company.id.clone(), customer.id.clone());
@@ -161,17 +177,7 @@ fn filters_invoices_by_series_kind_status_and_search() {
         number: None,
         kind: InvoiceKind::Simplified,
         territory_flags: vec![TerritoryFlag::CommonTerritory, TerritoryFlag::VeriFactu],
-        lines: vec![InvoiceLineInput {
-            description: "Alquiler mensual".to_string(),
-            quantity: 1,
-            unit_price_cents: 20_000,
-            discount_rate_basis_points: None,
-            tax_rate_basis_points: 2_100,
-            withholding_rate_basis_points: None,
-            price_pending: None,
-            vat_treatment: Default::default(),
-            surcharge_rate_basis_points: None,
-        }],
+        lines: vec![line("Alquiler mensual", 20_000, 2_100)],
         rectifies_invoice_id: None,
         rectification_reason_code: None,
         rectification_method: None,
@@ -227,11 +233,7 @@ fn filters_invoices_by_series_kind_status_and_search() {
 
 #[test]
 fn paginates_invoice_audit_and_fiscal_lists() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
 
     for index in 0..3 {
         let mut item = invoice(company.id.clone(), customer.id.clone());
@@ -652,11 +654,7 @@ fn configures_invoice_series_and_initial_sequence() {
 
 #[test]
 fn rejects_series_next_number_not_after_existing_invoice() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
 
     let mut issued = invoice(company.id.clone(), customer.id.clone());
     issued.series = "AL".to_string();
@@ -687,11 +685,7 @@ fn rejects_series_next_number_not_after_existing_invoice() {
 
 #[test]
 fn series_format_is_locked_once_invoices_are_issued() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
     let series_input = |separator: &str, padding: i32, next_number: i64| InvoiceSeriesConfigInput {
         company_id: company.id.clone(),
         label: "Alquiler".to_string(),
@@ -777,11 +771,7 @@ fn backup_database_creates_sqlite_file() {
 
 #[test]
 fn fiscal_records_track_issued_and_voided_chain() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
 
     let mut issued = invoice(company.id.clone(), customer.id.clone());
     issued.number = Some(1);
@@ -803,7 +793,9 @@ fn fiscal_records_track_issued_and_voided_chain() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].record_type, "Alta");
     assert_eq!(
-        latest_fiscal_record_hash_for_company(&conn, &company.id).expect("latest hash"),
+        latest_fiscal_record_head(&conn, &company.id)
+            .map(|head| head.map(|(hash, _)| hash))
+            .expect("latest hash"),
         Some(alta_hash.clone())
     );
 
@@ -814,16 +806,18 @@ fn fiscal_records_track_issued_and_voided_chain() {
         anulacion_hash.clone(),
         Some(audit_hash),
     );
-    insert_anulacion_record(
-        &mut conn,
-        &issued.id,
-        &anulacion_hash,
-        Some(&alta_hash),
-        "2026-05-28T10:05:00Z",
-        "C:\\tmp\\anulacion.xml",
-        &anulacion_event,
-        "Error en el importe",
-    )
+    audited(&conn, |tx| {
+        insert_anulacion_record_tx(
+            tx,
+            &issued.id,
+            &anulacion_hash,
+            Some(&alta_hash),
+            "2026-05-28T10:05:00Z",
+            "C:\\tmp\\anulacion.xml",
+            &anulacion_event,
+            "Error en el importe",
+        )
+    })
     .expect("anulacion record");
 
     let (status, reason): (String, String) = conn
@@ -863,7 +857,9 @@ fn fiscal_records_track_issued_and_voided_chain() {
     assert_eq!(records[0].record_type, "Anulacion");
     assert_eq!(records[0].previous_fiscal_hash, Some(alta_hash.clone()));
     assert_eq!(
-        latest_fiscal_record_hash_for_company(&conn, &company.id).expect("latest hash"),
+        latest_fiscal_record_head(&conn, &company.id)
+            .map(|head| head.map(|(hash, _)| hash))
+            .expect("latest hash"),
         Some(anulacion_hash)
     );
 
@@ -875,11 +871,7 @@ fn fiscal_records_track_issued_and_voided_chain() {
 
 #[test]
 fn fiscal_records_are_append_only() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
 
     let mut issued = invoice(company.id.clone(), customer.id.clone());
     issued.number = Some(1);
@@ -908,11 +900,7 @@ fn fiscal_records_are_append_only() {
 
 #[test]
 fn rectifying_invoice_marks_source_rectified_and_keeps_link() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
 
     let mut source = invoice(company.id.clone(), customer.id.clone());
     source.number = Some(1);
@@ -996,11 +984,7 @@ fn rectifying_invoice_marks_source_rectified_and_keeps_link() {
 
 #[test]
 fn fiscal_export_and_aeat_submission_are_recorded_once() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
 
     let mut issued = invoice(company.id.clone(), customer.id.clone());
     issued.number = Some(1);
@@ -1203,11 +1187,7 @@ fn transport_errors_are_stored_listed_newest_first_and_allow_retry() {
 
 #[test]
 fn loads_invoice_pdf_data() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
     let invoice = invoice(company.id.clone(), customer.id.clone());
     insert_invoice_draft(&mut conn, &invoice).expect("invoice draft insert");
 
@@ -1220,18 +1200,20 @@ fn loads_invoice_pdf_data() {
 
 #[test]
 fn anulacion_requires_a_reason() {
-    let mut conn = test_conn();
+    let conn = test_conn();
     let event = AuditEvent::invoice_voided("x".to_string(), "t".to_string(), "h".to_string(), None);
-    let err = insert_anulacion_record(
-        &mut conn,
-        "x",
-        "h",
-        None,
-        "2026-05-28T10:05:00Z",
-        "a.xml",
-        &event,
-        "  ",
-    )
+    let err = audited(&conn, |tx| {
+        insert_anulacion_record_tx(
+            tx,
+            "x",
+            "h",
+            None,
+            "2026-05-28T10:05:00Z",
+            "a.xml",
+            &event,
+            "  ",
+        )
+    })
     .expect_err("blank reason");
     assert_eq!(err, "reason_required");
 }
@@ -1311,17 +1293,7 @@ fn n1_issue_input(company_id: &str, customer_id: &str, series: &str) -> InvoiceI
             number: None,
             kind: InvoiceKind::Complete,
             territory_flags: vec![TerritoryFlag::CommonTerritory, TerritoryFlag::VeriFactu],
-            lines: vec![InvoiceLineInput {
-                description: "Servicio".to_string(),
-                quantity: 1,
-                unit_price_cents: 10_000,
-                discount_rate_basis_points: None,
-                tax_rate_basis_points: 2_100,
-                withholding_rate_basis_points: None,
-                price_pending: None,
-                vat_treatment: Default::default(),
-                surcharge_rate_basis_points: None,
-            }],
+            lines: vec![line("Servicio", 10_000, 2_100)],
             rectifies_invoice_id: None,
             rectification_reason_code: None,
             rectification_method: None,
@@ -1358,19 +1330,22 @@ fn pending_anulacion(conn: &mut Connection, invoice_id: &str, generated_at: &str
             |row| row.get(0),
         )
         .unwrap();
-    let previous = latest_fiscal_record_hash_for_company(conn, &company_id)
+    let previous = latest_fiscal_record_head(conn, &company_id)
+        .map(|head| head.map(|(hash, _)| hash))
         .unwrap()
         .unwrap_or_else(|| "F".repeat(64));
-    insert_anulacion_record(
-        conn,
-        invoice_id,
-        &hash,
-        Some(&previous),
-        generated_at,
-        "anulacion.xml",
-        &event,
-        "Error en el importe",
-    )
+    audited(conn, |tx| {
+        insert_anulacion_record_tx(
+            tx,
+            invoice_id,
+            &hash,
+            Some(&previous),
+            generated_at,
+            "anulacion.xml",
+            &event,
+            "Error en el importe",
+        )
+    })
     .expect("anulacion record");
     insert_fiscal_export(
         conn,
@@ -1548,7 +1523,7 @@ fn rejected_anulacion_stays_in_chain_and_invoice_is_void_rejected() {
         pending_anulacion_export(&conn, &invoice_id)
             .unwrap()
             .unwrap()
-            .0,
+            .export_id,
         retry
     );
     submit_anulacion(&mut conn, &invoice_id, &retry, "accepted");
@@ -1708,11 +1683,7 @@ fn count(conn: &Connection, table: &str) -> i64 {
 
 #[test]
 fn failed_issue_after_reserving_leaves_no_gap_nor_orphans() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company");
-    upsert_customer(&conn, &customer).expect("customer");
+    let (mut conn, company, customer) = seeded_conn();
 
     // Falla después de reservar y de insertar alta, registro y auditoría: el borrador no existe.
     let error = issue_invoice(
@@ -1750,11 +1721,7 @@ fn failed_issue_after_reserving_leaves_no_gap_nor_orphans() {
 
 #[test]
 fn generation_time_comes_from_backend_and_cannot_go_back() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company");
-    upsert_customer(&conn, &customer).expect("customer");
+    let (mut conn, company, customer) = seeded_conn();
 
     let first = issue_invoice(
         &mut conn,
@@ -1809,11 +1776,7 @@ fn generation_time_comes_from_backend_and_cannot_go_back() {
 
 #[test]
 fn same_number_in_series_preview_xml_qr_and_pdf() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company");
-    upsert_customer(&conn, &customer).expect("customer");
+    let (mut conn, company, customer) = seeded_conn();
     let config = upsert_invoice_series_config(
         &mut conn,
         InvoiceSeriesConfigInput {
@@ -1915,11 +1878,7 @@ fn migration_keeps_number_of_already_issued_invoices() {
 
 #[test]
 fn line_treatment_and_surcharge_round_trip_and_old_lines_read_as_s1() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company insert");
-    upsert_customer(&conn, &customer).expect("customer upsert");
+    let (mut conn, company, customer) = seeded_conn();
     let mut invoice = invoice(company.id.clone(), customer.id.clone());
     invoice.lines[0].surcharge_rate_basis_points = 520;
     invoice.lines[0].surcharge_cents = 520;
@@ -1996,11 +1955,7 @@ fn n4_edit_parties(conn: &Connection, company: &Company, customer: &Customer) {
 
 #[test]
 fn n4_editing_parties_after_issue_keeps_pdf_and_xml() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company");
-    upsert_customer(&conn, &customer).expect("customer");
+    let (mut conn, company, customer) = seeded_conn();
     let issued = issue_invoice(
         &mut conn,
         n1_issue_input(&company.id, &customer.id, "A"),
@@ -2046,11 +2001,7 @@ fn n4_editing_parties_after_issue_keeps_pdf_and_xml() {
 
 #[test]
 fn n4_drafts_read_parties_live() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company");
-    upsert_customer(&conn, &customer).expect("customer");
+    let (mut conn, company, customer) = seeded_conn();
     let draft = invoice(company.id.clone(), customer.id.clone());
     insert_invoice_draft(&mut conn, &draft).expect("draft");
     n4_edit_parties(&conn, &company, &customer);
@@ -2061,11 +2012,7 @@ fn n4_drafts_read_parties_live() {
 
 #[test]
 fn n4_issue_archives_alta_xml_with_record_hash() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company");
-    upsert_customer(&conn, &customer).expect("customer");
+    let (mut conn, company, customer) = seeded_conn();
     let dir = n4_temp_dir("archivo");
     let mut records = Vec::new();
     for generated_at in ["2026-05-28T10:00:00+02:00", "2026-05-28T10:00:01+02:00"] {
@@ -2123,11 +2070,7 @@ fn n4_issue_archives_alta_xml_with_record_hash() {
 
 #[test]
 fn n4_failed_issue_leaves_no_archived_xml() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company");
-    upsert_customer(&conn, &customer).expect("customer");
+    let (mut conn, company, customer) = seeded_conn();
     let dir = n4_temp_dir("rollback");
     issue_invoice(
         &mut conn,
@@ -2146,11 +2089,7 @@ fn n4_failed_issue_leaves_no_archived_xml() {
 
 #[test]
 fn n4_migration_backfills_issued_invoices_only() {
-    let mut conn = test_conn();
-    let company = company();
-    let customer = customer();
-    insert_company(&conn, &company).expect("company");
-    upsert_customer(&conn, &customer).expect("customer");
+    let (mut conn, company, customer) = seeded_conn();
     let issued = issue_invoice(
         &mut conn,
         n1_issue_input(&company.id, &customer.id, "A"),
@@ -2406,7 +2345,7 @@ fn anulacion_with_stale_previous_record_is_rejected() {
     let export_id = pending_anulacion_export(&conn, &invoice_id)
         .unwrap()
         .expect("pending")
-        .0;
+        .export_id;
     submit_anulacion(&mut conn, &invoice_id, &export_id, "rejected");
     let event = AuditEvent::invoice_voided(
         invoice_id.clone(),
@@ -2414,16 +2353,18 @@ fn anulacion_with_stale_previous_record_is_rejected() {
         "D".repeat(64),
         latest_audit_hash(&conn).unwrap(),
     );
-    let err = insert_anulacion_record(
-        &mut conn,
-        &invoice_id,
-        &"D".repeat(64),
-        Some(&"F".repeat(64)),
-        "2026-05-28T10:10:00Z",
-        "anulacion-2.xml",
-        &event,
-        "Reintento",
-    )
+    let err = audited(&conn, |tx| {
+        insert_anulacion_record_tx(
+            tx,
+            &invoice_id,
+            &"D".repeat(64),
+            Some(&"F".repeat(64)),
+            "2026-05-28T10:10:00Z",
+            "anulacion-2.xml",
+            &event,
+            "Reintento",
+        )
+    })
     .unwrap_err();
     assert!(err.starts_with("fiscal_chain_moved"), "{err}");
 }

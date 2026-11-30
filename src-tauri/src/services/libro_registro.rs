@@ -17,8 +17,10 @@
 //! que la numeración se vea completa, y se añade al final la columna `estado` (EMITIDA,
 //! RECTIFICADA, ANULACION_PENDIENTE, ANULADA). Sin la opción el CSV no cambia (sin `estado`), para no romper lectores.
 
+use crate::db::query_all;
+use crate::domain::dates::{parse_iso_date, DATE_FORMAT};
 use crate::services::export;
-use crate::services::verifactu::registro_alta_invoice_type_for_kind;
+use crate::services::verifactu::{money, registro_alta_invoice_type_for_kind};
 use rusqlite::{params, Connection};
 
 const HEADER: &str = "fecha;fecha_operacion;serie;numero;tipo_factura;cliente_nombre;cliente_nif;\
@@ -44,40 +46,28 @@ pub fn libro_expedidas_csv(
     if from > to {
         return Err("period start must not be after period end".to_string());
     }
-    let mut invoices = conn
-        .prepare(
-            // N4: número y receptor tal como figuran en la factura (instantánea al emitir), no
-            // los datos actuales del cliente. Las anteriores a la 013 usan `{serie}-{n}`, el
-            // mismo texto con el que la migración rellenó `num_serie`.
-            // S1: con la anulación pendiente o rechazada la factura sigue en el libro.
-            "SELECT i.id, i.series, COALESCE(i.num_serie, i.series || '-' || i.number), i.kind,
-                    i.issued_at, i.rectification_reason_code, i.rectification_method,
-                    COALESCE(i.recipient_name, cu.display_name), COALESCE(i.recipient_tax_id, cu.tax_id),
-                    COALESCE(r.num_serie, r.series || '-' || r.number), r.issued_at, r.id,
-                    i.status
-             FROM invoices i
-             JOIN customers cu ON cu.id = i.customer_id
-             LEFT JOIN invoices r ON r.id = i.rectifies_invoice_id
-             WHERE i.company_id = ?1
-               AND (i.status IN ('Issued', 'Rectified', 'VoidPending', 'VoidRejected')
-                    OR (?4 AND i.status = 'Void'))
-               AND i.number IS NOT NULL AND i.issued_at IS NOT NULL
-               AND substr(i.issued_at, 1, 10) BETWEEN ?2 AND ?3
-             ORDER BY i.issued_at, i.series, i.number",
-        )
-        .map_err(db_error)?;
-    // Por tipo de IVA, de recargo (N3) y de IRPF, para no mezclar porcentajes en una fila.
-    let mut groups = conn
-        .prepare(
-            "SELECT tax_rate_basis_points, surcharge_rate_basis_points, withholding_rate_basis_points,
-                    SUM(taxable_base_cents), SUM(tax_cents), SUM(surcharge_cents), SUM(withholding_cents)
-             FROM invoice_lines WHERE invoice_id = ?1
-             GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2 DESC, 3",
-        )
-        .map_err(db_error)?;
-
-    let rows = invoices
-        .query_map(params![company_id, from, to, include_void], |row| {
+    let rows = query_all(
+        conn,
+        // N4: número y receptor tal como figuran en la factura (instantánea al emitir), no
+        // los datos actuales del cliente. Las anteriores a la 013 usan `{serie}-{n}`, el
+        // mismo texto con el que la migración rellenó `num_serie`.
+        // S1: con la anulación pendiente o rechazada la factura sigue en el libro.
+        "SELECT i.id, i.series, COALESCE(i.num_serie, i.series || '-' || i.number), i.kind,
+                i.issued_at, i.rectification_reason_code, i.rectification_method,
+                COALESCE(i.recipient_name, cu.display_name), COALESCE(i.recipient_tax_id, cu.tax_id),
+                COALESCE(r.num_serie, r.series || '-' || r.number), r.issued_at, r.id,
+                i.status
+         FROM invoices i
+         JOIN customers cu ON cu.id = i.customer_id
+         LEFT JOIN invoices r ON r.id = i.rectifies_invoice_id
+         WHERE i.company_id = ?1
+           AND (i.status IN ('Issued', 'Rectified', 'VoidPending', 'VoidRejected')
+                OR (?4 AND i.status = 'Void'))
+           AND i.number IS NOT NULL AND i.issued_at IS NOT NULL
+           AND substr(i.issued_at, 1, 10) BETWEEN ?2 AND ?3
+         ORDER BY i.issued_at, i.series, i.number",
+        params![company_id, from, to, include_void],
+        |row| {
             Ok(Header {
                 id: row.get(0)?,
                 series: row.get(1)?,
@@ -95,10 +85,8 @@ pub fn libro_expedidas_csv(
                 rectified_id: row.get(11)?,
                 status: row.get(12)?,
             })
-        })
-        .map_err(db_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(db_error)?;
+        },
+    )?;
 
     let mut csv = if include_void {
         format!("\u{feff}{};estado\n", HEADER.trim_end())
@@ -113,9 +101,16 @@ pub fn libro_expedidas_csv(
             Some((num_serie, issued_at)) => (export::cell(num_serie), issued_at[..10].to_string()),
             None => (String::new(), String::new()),
         };
-        let mut group_rows = |id: &str, sign: i64| {
-            groups
-                .query_map(params![id], |row| {
+        // Por tipo de IVA, de recargo (N3) y de IRPF, para no mezclar porcentajes en una fila.
+        let group_rows = |id: &str, sign: i64| -> Result<Vec<[i64; 7]>, String> {
+            query_all(
+                conn,
+                "SELECT tax_rate_basis_points, surcharge_rate_basis_points, withholding_rate_basis_points,
+                        SUM(taxable_base_cents), SUM(tax_cents), SUM(surcharge_cents), SUM(withholding_cents)
+                 FROM invoice_lines WHERE invoice_id = ?1
+                 GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2 DESC, 3",
+                params![id],
+                |row| {
                     Ok([
                         row.get(0)?,
                         row.get(1)?,
@@ -125,10 +120,8 @@ pub fn libro_expedidas_csv(
                         sign * row.get::<_, i64>(5)?,
                         sign * row.get::<_, i64>(6)?,
                     ])
-                })
-                .map_err(db_error)?
-                .collect::<Result<Vec<[i64; 7]>, _>>()
-                .map_err(db_error)
+                },
+            )
         };
         // Sustitución (S): la rectificativa lleva los importes nuevos completos y la original sigue
         // en el libro; se resta la original (filas negativas) para que el libro sume lo correcto.
@@ -216,19 +209,14 @@ struct Header {
 
 /// Céntimos o puntos básicos → `1234,56` (coma decimal, sin miles: lo leen Excel y ContaPro).
 fn decimal(value: i64) -> String {
-    let sign = if value < 0 { "-" } else { "" };
-    let abs = value.unsigned_abs();
-    format!("{sign}{},{:02}", abs / 100, abs % 100)
+    money(value).replace('.', ",")
 }
 
+/// El error llega tal cual a la UI: conserva su texto propio, no `validation_error:<campo>`.
 fn iso_date(value: &str) -> Result<String, String> {
-    chrono::NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
-        .map(|date| date.format("%Y-%m-%d").to_string())
+    parse_iso_date(value, "period")
+        .map(|date| date.format(DATE_FORMAT).to_string())
         .map_err(|_| format!("invalid date (expected YYYY-MM-DD): {value}"))
-}
-
-fn db_error(err: rusqlite::Error) -> String {
-    format!("database error: {err}")
 }
 
 #[cfg(test)]

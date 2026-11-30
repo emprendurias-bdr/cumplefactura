@@ -23,6 +23,7 @@ use crate::domain::company::{
     InvoiceSeriesConfigInput,
 };
 use crate::domain::customer::Customer;
+pub use crate::domain::dates::{parse_iso_date, today_iso};
 use crate::domain::invoice::{Invoice, InvoiceLine};
 use crate::domain::product::Product;
 use crate::domain::settings::{AppSettings, AppSettingsInput};
@@ -61,6 +62,7 @@ pub use settings::*;
 /// leer el último hash de auditoría e insertar el evento no se cruza con otra instancia
 /// de la app sobre la misma base. El cambio auditado y su evento van siempre en una.
 pub fn write_tx(conn: &Connection) -> Result<Transaction<'_>, String> {
+    // `new_unchecked`: los comandos solo tienen `&Connection`; si ya hay una abierta, SQLite rechaza el BEGIN.
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(db_error)
 }
 
@@ -181,7 +183,7 @@ pub fn migrations() -> Vec<Migration> {
 pub const DATA_DIR_ENV: &str = "CUMPLEFACTURA_DATA_DIR";
 
 /// Carpeta de datos de la app: `CUMPLEFACTURA_DATA_DIR` si está definida y no vacía, si no la
-/// que da Tauri (`%APPDATA%\com.local.cumplefactura` en Windows). Único sitio que la resuelve.
+/// que da Tauri (`%APPDATA%\<identifier de tauri.conf.json>` en Windows). Único sitio que la resuelve.
 pub fn app_data_dir<R: tauri::Runtime, M: Manager<R>>(app: &M) -> Result<PathBuf, String> {
     match data_dir_override(std::env::var(DATA_DIR_ENV).ok()) {
         Some(dir) => Ok(dir),
@@ -270,17 +272,8 @@ pub fn collect_all_pages<T>(
 }
 
 pub fn backup_database(conn: &Connection, target_path: &str) -> Result<(), String> {
-    let path = PathBuf::from(target_path);
-    if path.exists() {
-        return Err("target backup file already exists".to_string());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("backup directory error: {err}"))?;
-    }
-    let target = path
-        .to_str()
-        .ok_or_else(|| "target path is not valid UTF-8".to_string())?;
-    conn.execute("VACUUM INTO ?1", params![target])
+    crate::services::export::new_target(target_path)?;
+    conn.execute("VACUUM INTO ?1", params![target_path])
         .map(|_| ())
         .map_err(db_error)
 }
@@ -312,6 +305,7 @@ pub(crate) fn apply_migrations(conn: &Connection) -> Result<(), rusqlite::Error>
             )
             .optional()?;
         if applied.is_none() {
+            // Sin transacción alrededor: la 013 trae su propio BEGIN/COMMIT y SQLite no anida.
             conn.execute_batch(migration.sql)?;
             conn.execute(
                 "INSERT INTO schema_migrations (version, name) VALUES (?1, ?2)",
@@ -333,8 +327,41 @@ pub fn test_conn() -> Connection {
     conn
 }
 
-fn db_error(err: rusqlite::Error) -> String {
+pub(crate) fn db_error(err: rusqlite::Error) -> String {
     format!("database error: {err}")
+}
+
+/// Todas las filas de `sql` mapeadas con `f`; cualquier fallo sale como `db_error`.
+pub(crate) fn query_all<T, P: rusqlite::Params>(
+    conn: &Connection,
+    sql: &str,
+    params: P,
+    f: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>, String> {
+    let mut stmt = conn.prepare(sql).map_err(db_error)?;
+    let rows = stmt.query_map(params, f).map_err(db_error)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+}
+
+/// La primera fila de `sql` o `None` si no hay ninguna; cualquier fallo sale como `db_error`.
+pub(crate) fn query_opt<T, P: rusqlite::Params>(
+    conn: &Connection,
+    sql: &str,
+    params: P,
+    f: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Option<T>, String> {
+    conn.query_row(sql, params, f).optional().map_err(db_error)
+}
+
+/// Abre `write_tx`, ejecuta `f` (el cambio y sus eventos de auditoría) y confirma.
+pub fn audited<T>(
+    conn: &Connection,
+    f: impl FnOnce(&Transaction<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let tx = write_tx(conn)?;
+    let value = f(&tx)?;
+    tx.commit().map_err(db_error)?;
+    Ok(value)
 }
 
 fn clean_optional(value: Option<String>) -> Option<String> {

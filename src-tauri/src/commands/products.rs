@@ -16,10 +16,10 @@ pub fn product_upsert(state: State<'_, AppState>, input: ProductInput) -> Result
     };
     let product = Product::from_input(input);
     let conn = state.lock()?;
-    let tx = db::write_tx(&conn)?;
-    db::upsert_product(&tx, &product)?;
-    db::audit_change(&tx, "product", &product.id, action, &product)?;
-    tx.commit().map_err(|err| err.to_string())?;
+    db::audited(&conn, |tx| {
+        db::upsert_product(tx, &product)?;
+        db::audit_change(tx, "product", &product.id, action, &product)
+    })?;
     Ok(product)
 }
 

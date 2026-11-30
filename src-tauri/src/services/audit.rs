@@ -113,6 +113,7 @@ impl AuditEvent {
 
     /// SHA-256 del contenido del evento + previous_hash (eslabón de la trail).
     pub fn chain_hash(&self) -> String {
+        // Formato congelado: cambiar campos u orden rompe la verificación de todas las cadenas guardadas.
         let mut hasher = Sha256::new();
         hasher.update(self.entity_type.as_bytes());
         hasher.update(self.entity_id.as_bytes());

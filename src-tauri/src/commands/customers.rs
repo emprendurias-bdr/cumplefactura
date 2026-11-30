@@ -18,10 +18,10 @@ pub fn customer_upsert(
     };
     let customer = Customer::from_input(input);
     let conn = state.lock()?;
-    let tx = db::write_tx(&conn)?;
-    db::upsert_customer(&tx, &customer)?;
-    db::audit_change(&tx, "customer", &customer.id, action, &customer)?;
-    tx.commit().map_err(|err| err.to_string())?;
+    db::audited(&conn, |tx| {
+        db::upsert_customer(tx, &customer)?;
+        db::audit_change(tx, "customer", &customer.id, action, &customer)
+    })?;
     Ok(customer)
 }
 

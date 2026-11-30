@@ -1,4 +1,7 @@
 //! Territory flags fiscales (CommonTerritory, VeriFactu, Sii, TicketBAI, Navarra).
+//!
+//! También la calificación de IVA de cada línea (`VatTreatment`, listas L9/L10 de la AEAT), que
+//! se guarda con su código (`S1`…`N2`) y se rechaza si llega uno que la app no soporta.
 
 use serde::{Deserialize, Serialize};
 

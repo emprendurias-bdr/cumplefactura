@@ -32,7 +32,7 @@
 //! termina la espera de la AEAT). En modo de contraseña «solo durante esta sesión» la
 //! contraseña vive en la interfaz (ADR-002) y llega en cada vuelta.
 
-use crate::db::{self, AppState, PendingRemision};
+use crate::db::{self, AppState, ExportedXml, PendingRemision};
 use crate::services::sidecar_process::SidecarClient;
 use crate::services::verifactu;
 use crate::services::verifactu_submit::{self, SubmitInput};
@@ -221,47 +221,35 @@ impl Queue<'_> {
         credentials: &Credentials,
     ) -> Result<SubmitInput, String> {
         let conn = self.state.lock()?;
-        let (export_id, xml_path, xml_sha256) = if item.record_type == "Alta" {
+        let export = if item.record_type == "Alta" {
             let path = self.xml_dir.join(format!("{}-alta.xml", item.invoice_id));
-            let path_text = path.to_string_lossy().to_string();
-            let reused = match std::fs::read(&path) {
-                Ok(bytes) => {
-                    let sha = verifactu_submit::sha256_upper(&bytes);
-                    db::alta_export_with_hash(&conn, &item.invoice_id, &sha)?
-                        .map(|export_id| (export_id, path_text.clone(), sha))
-                }
-                Err(_) => None,
-            };
+            let reused = reusable_export(&path, |sha| {
+                db::alta_export_with_hash(&conn, &item.invoice_id, sha)
+            })?;
             match reused {
                 Some(found) => found,
                 None => {
-                    std::fs::create_dir_all(self.xml_dir)
-                        .map_err(|err| format!("remision_dir_error: {err}"))?;
-                    // Un XML sin su exportación es el resto de un intento fallido: se regenera.
-                    let _ = std::fs::remove_file(&path);
+                    self.fresh_path(&path)?;
+                    let path_text = path.to_string_lossy().to_string();
                     // S2b: exportación y su evento en una transacción; sin commit no queda el XML.
                     let export = db::audited_file_export(
                         &conn,
                         &path_text,
                         || (self.write_alta_xml)(&conn, &item.invoice_id, &path_text),
                         |tx, ()| {
-                            let export = verifactu_submit::record_xml_export(
+                            verifactu_submit::record_xml_export_audited(
                                 tx,
                                 &item.invoice_id,
                                 &path_text,
                                 verifactu_submit::PAYLOAD_VERSION,
-                            )?;
-                            db::audit_change(
-                                tx,
-                                "invoice",
-                                &item.invoice_id,
-                                "xml_exported",
-                                &export,
-                            )?;
-                            Ok(export)
+                            )
                         },
                     )?;
-                    (export.export_id, path_text, export.xml_sha256)
+                    ExportedXml {
+                        export_id: export.export_id,
+                        xml_path: path_text,
+                        xml_sha256: export.xml_sha256,
+                    }
                 }
             }
         } else {
@@ -269,20 +257,28 @@ impl Queue<'_> {
                 .ok_or_else(|| "anulacion_not_pending".to_string())?
         };
         let endpoint = db::get_app_settings(&conn)?.effective_endpoint();
-        let (export_id, xml_path, xml_sha256) =
-            if db::remision_incidencia(&conn, item, endpoint.as_str())? {
-                self.incidencia_copy(&conn, item, &xml_path, &xml_sha256)?
-            } else {
-                (export_id, xml_path, xml_sha256)
-            };
+        let export = if db::remision_incidencia(&conn, item, endpoint.as_str())? {
+            self.incidencia_copy(&conn, item, &export.xml_path, &export.xml_sha256)?
+        } else {
+            export
+        };
         Ok(SubmitInput {
             invoice_id: item.invoice_id.clone(),
-            export_id,
-            xml_path,
-            xml_sha256,
+            export_id: export.export_id,
+            xml_path: export.xml_path,
+            xml_sha256: export.xml_sha256,
             certificate_ref: credentials.certificate_ref.clone(),
             certificate_password: credentials.certificate_password.clone(),
         })
+    }
+
+    /// Prepara `path` para un XML nuevo: crea la carpeta de la cola y quita el resto de un
+    /// intento fallido (un XML sin su exportación registrada se regenera).
+    fn fresh_path(&self, path: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(self.xml_dir)
+            .map_err(|err| format!("remision_dir_error: {err}"))?;
+        let _ = std::fs::remove_file(path);
+        Ok(())
     }
 
     /// T9a: copia del XML ya exportado del registro con `Incidencia=S` (`verifactu::with_incidencia`),
@@ -293,7 +289,7 @@ impl Queue<'_> {
         item: &PendingRemision,
         base_path: &str,
         base_sha256: &str,
-    ) -> Result<(String, String, String), String> {
+    ) -> Result<ExportedXml, String> {
         let alta = item.record_type == "Alta";
         // Una anulación por registro (tras un rechazo hay otra): la copia va por registro.
         let owner = if alta {
@@ -306,16 +302,15 @@ impl Queue<'_> {
             item.record_type.to_lowercase()
         ));
         let path_text = path.to_string_lossy().to_string();
-        if let Ok(bytes) = std::fs::read(&path) {
-            let sha = verifactu_submit::sha256_upper(&bytes);
-            let found = if alta {
-                db::alta_export_with_hash(conn, &item.invoice_id, &sha)?
+        let reused = reusable_export(&path, |sha| {
+            if alta {
+                db::alta_export_with_hash(conn, &item.invoice_id, sha)
             } else {
-                db::anulacion_incidencia_export_with_hash(conn, &item.invoice_id, &sha)?
-            };
-            if let Some(export_id) = found {
-                return Ok((export_id, path_text, sha));
+                db::anulacion_incidencia_export_with_hash(conn, &item.invoice_id, sha)
             }
+        })?;
+        if let Some(found) = reused {
+            return Ok(found);
         }
         let base = std::fs::read_to_string(base_path)
             .map_err(|err| format!("remision_xml_read_error: {err}"))?;
@@ -324,9 +319,7 @@ impl Queue<'_> {
             return Err("remision_xml_hash_mismatch".to_string());
         }
         let marked = verifactu::with_incidencia(&base)?;
-        std::fs::create_dir_all(self.xml_dir)
-            .map_err(|err| format!("remision_dir_error: {err}"))?;
-        let _ = std::fs::remove_file(&path);
+        self.fresh_path(&path)?;
         let version = if alta {
             verifactu_submit::PAYLOAD_VERSION
         } else {
@@ -343,13 +336,19 @@ impl Queue<'_> {
                 })
             },
             |tx, ()| {
-                let export =
-                    verifactu_submit::record_xml_export(tx, &item.invoice_id, &path_text, version)?;
-                db::audit_change(tx, "invoice", &item.invoice_id, "xml_exported", &export)?;
-                Ok(export)
+                verifactu_submit::record_xml_export_audited(
+                    tx,
+                    &item.invoice_id,
+                    &path_text,
+                    version,
+                )
             },
         )?;
-        Ok((export.export_id, path_text, export.xml_sha256))
+        Ok(ExportedXml {
+            export_id: export.export_id,
+            xml_path: path_text,
+            xml_sha256: export.xml_sha256,
+        })
     }
 
     /// Evento `remision_attempted` de cada intento, con su resultado. `blocked`: primer
@@ -367,40 +366,58 @@ impl Queue<'_> {
         };
         let conn = self.state.lock()?;
         // S2b: IMMEDIATE, como el resto de escrituras con evento de auditoría.
-        let tx = db::write_tx(&conn)?;
-        db::audit_change(
-            &tx,
-            "invoice",
-            &item.invoice_id,
-            "remision_attempted",
-            &serde_json::json!({
-                "fiscal_record_id": item.fiscal_record_id,
-                "record_type": item.record_type,
-                "trigger": if automatic { "automatic" } else { "manual" },
-                "submission_id": submission_id,
-                "result": result,
-                "error": error,
-            }),
-        )?;
-        // T9a: prueba del fallo antes de llegar a la AEAT (art. 16.4, párr. 3.º). Las esperas
-        // no llegan aquí y los rechazos de configuración del sidecar no son incidencia.
-        if let Some(err) = error.filter(|err| !configuration_error(err)) {
-            for record in std::iter::once(item).chain(blocked.iter().copied()) {
-                db::audit_change(
-                    &tx,
-                    "fiscal_record",
-                    &record.fiscal_record_id,
-                    db::INCIDENCIA_ACTION,
-                    &serde_json::json!({
-                        "invoice_id": record.invoice_id,
-                        "error": err,
-                        "attempted": item.fiscal_record_id,
-                    }),
-                )?;
+        db::audited(&conn, |tx| {
+            db::audit_change(
+                tx,
+                "invoice",
+                &item.invoice_id,
+                "remision_attempted",
+                &serde_json::json!({
+                    "fiscal_record_id": item.fiscal_record_id,
+                    "record_type": item.record_type,
+                    "trigger": if automatic { "automatic" } else { "manual" },
+                    "submission_id": submission_id,
+                    "result": result,
+                    "error": error,
+                }),
+            )?;
+            // T9a: prueba del fallo antes de llegar a la AEAT (art. 16.4, párr. 3.º). Las esperas
+            // no llegan aquí y los rechazos de configuración del sidecar no son incidencia.
+            if let Some(err) = error.filter(|err| !configuration_error(err)) {
+                for record in std::iter::once(item).chain(blocked.iter().copied()) {
+                    db::audit_change(
+                        tx,
+                        "fiscal_record",
+                        &record.fiscal_record_id,
+                        db::INCIDENCIA_ACTION,
+                        &serde_json::json!({
+                            "invoice_id": record.invoice_id,
+                            "error": err,
+                            "attempted": item.fiscal_record_id,
+                        }),
+                    )?;
+                }
             }
-        }
-        tx.commit().map_err(|err| err.to_string())
+            Ok(())
+        })
     }
+}
+
+/// Exportación ya registrada del XML que hay en `path`, si su hash sigue coincidiendo con
+/// una de `lookup` (reintentos de la cola); `None` si no hay fichero o no consta.
+fn reusable_export(
+    path: &Path,
+    lookup: impl FnOnce(&str) -> Result<Option<String>, String>,
+) -> Result<Option<ExportedXml>, String> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Ok(None);
+    };
+    let sha = verifactu_submit::sha256_upper(&bytes);
+    Ok(lookup(&sha)?.map(|export_id| ExportedXml {
+        export_id,
+        xml_path: path.to_string_lossy().to_string(),
+        xml_sha256: sha,
+    }))
 }
 
 /// Rechazos del sidecar por configuración, no por un fallo técnico (T9a): envío real
@@ -474,7 +491,7 @@ fn chronological(value: &str) -> Option<chrono::DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::tests::{company, customer, invoice};
+    use crate::db::tests::{company, invoice, seeded_conn};
     use crate::domain::invoice::InvoiceStatus;
     use crate::domain::settings::AppSettingsInput;
     use crate::services::audit::AuditEvent;
@@ -612,11 +629,7 @@ mod tests {
 
     /// `n` facturas emitidas y encadenadas de una empresa, con el envío real encendido.
     fn fixture(n: usize, sending_enabled: bool) -> Fixture {
-        let mut conn = db::test_conn();
-        let company = company();
-        let customer = customer();
-        db::insert_company(&conn, &company).unwrap();
-        db::upsert_customer(&conn, &customer).unwrap();
+        let (mut conn, company, customer) = seeded_conn();
         // Hora local con desfase, como guarda la app las altas.
         let invoices = (0..n)
             .map(|index| {
@@ -1004,7 +1017,7 @@ mod tests {
         let path = fx.dir.join("anulacion.xml").to_string_lossy().to_string();
         std::fs::write(&path, xml_with("anulacion")).unwrap();
         {
-            let mut conn = fx.state.lock().unwrap();
+            let conn = fx.state.lock().unwrap();
             let hash = "E".repeat(64);
             let event = AuditEvent::invoice_voided(
                 invoice_id.clone(),
@@ -1012,17 +1025,19 @@ mod tests {
                 hash.clone(),
                 db::latest_audit_hash(&conn).unwrap(),
             );
-            db::insert_anulacion_record(
-                &mut conn,
-                &invoice_id,
-                &hash,
-                Some(&"0".repeat(64)),
-                // 10:30Z es posterior al alta (10:00Z), pero su texto ordena antes de «12:00+02:00».
-                "2026-05-28T10:30:00Z",
-                &path,
-                &event,
-                "Error en el importe",
-            )
+            db::audited(&conn, |tx| {
+                db::insert_anulacion_record_tx(
+                    tx,
+                    &invoice_id,
+                    &hash,
+                    Some(&"0".repeat(64)),
+                    // 10:30Z es posterior al alta (10:00Z), pero su texto ordena antes de «12:00+02:00».
+                    "2026-05-28T10:30:00Z",
+                    &path,
+                    &event,
+                    "Error en el importe",
+                )
+            })
             .unwrap();
             verifactu_submit::record_xml_export(
                 &conn,

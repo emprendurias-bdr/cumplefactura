@@ -1,18 +1,19 @@
 //! Ajustes de la app (`app_settings`): carpeta de exportación, territorios, onboarding y entorno VERI*FACTU.
+//!
+//! Una sola fila (`key = 'app'`) con el JSON de `AppSettings`; sin fila valen los de por defecto.
+//! Pasar a producción exige confirmarlo explícitamente (`production_confirmed`).
 
 use super::*;
 
 const APP_SETTINGS_KEY: &str = "app";
 
 pub fn get_app_settings(conn: &Connection) -> Result<AppSettings, String> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            params![APP_SETTINGS_KEY],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?;
+    let raw: Option<String> = query_opt(
+        conn,
+        "SELECT value FROM app_settings WHERE key = ?1",
+        params![APP_SETTINGS_KEY],
+        |row| row.get(0),
+    )?;
     match raw {
         Some(value) => {
             serde_json::from_str(&value).map_err(|err| format!("settings json error: {err}"))

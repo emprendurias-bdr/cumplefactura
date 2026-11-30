@@ -13,10 +13,10 @@ pub fn company_create(state: State<'_, AppState>, input: CompanyInput) -> Result
     input.validate()?;
     let company = Company::from_input(input);
     let conn = state.lock()?;
-    let tx = db::write_tx(&conn)?;
-    db::insert_company(&tx, &company)?;
-    db::audit_change(&tx, "company", &company.id, "company_created", &company)?;
-    tx.commit().map_err(|err| err.to_string())?;
+    db::audited(&conn, |tx| {
+        db::insert_company(tx, &company)?;
+        db::audit_change(tx, "company", &company.id, "company_created", &company)
+    })?;
     Ok(company)
 }
 
@@ -27,11 +27,11 @@ pub fn company_update(
     input: CompanyUpdateInput,
 ) -> Result<Company, String> {
     let conn = state.lock()?;
-    let tx = db::write_tx(&conn)?;
-    let company = db::update_company(&tx, &input)?;
-    db::audit_change(&tx, "company", &company.id, "company_updated", &company)?;
-    tx.commit().map_err(|err| err.to_string())?;
-    Ok(company)
+    db::audited(&conn, |tx| {
+        let company = db::update_company(tx, &input)?;
+        db::audit_change(tx, "company", &company.id, "company_updated", &company)?;
+        Ok(company)
+    })
 }
 
 /// Listado resumen de empresas.

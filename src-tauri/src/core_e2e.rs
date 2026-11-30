@@ -1,3 +1,7 @@
+//! Prueba de punta a punta del núcleo sobre SQLite real en memoria: empresa, cliente, emisión,
+//! huella, cadena, XML (XSD), PDF y exportaciones. Solo con `CUMPLEFACTURA_WRITE_CORE_E2E_EVIDENCE`
+//! deja la evidencia en `tests/regulatory/evidence`; si no, escribe en la carpeta temporal.
+
 use crate::db;
 use crate::domain::company::{Company, CompanyInput, InvoiceSeriesConfigInput};
 use crate::domain::customer::{Customer, CustomerInput, CustomerKind};
@@ -164,7 +168,7 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
     remove_if_exists(&csv_path);
     export::write_invoice_csv(
         csv_path.to_str().expect("csv utf8"),
-        &db::list_invoices(&conn).expect("invoice list for csv"),
+        &db::list_invoices_filtered(&conn, Default::default()).expect("invoice list for csv"),
     )
     .expect("CSV export");
 
@@ -179,7 +183,8 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
     remove_if_exists(&audit_export_path);
     export::write_fiscal_audit_json(
         audit_export_path.to_str().expect("audit json utf8"),
-        db::list_invoices(&conn).expect("invoice list for audit export"),
+        db::list_invoices_filtered(&conn, Default::default())
+            .expect("invoice list for audit export"),
         db::list_audit_events(&conn).expect("audit list for audit export"),
         db::list_fiscal_records(&conn).expect("fiscal list for audit export"),
         fiscal_chain::verify(&conn).expect("chain verification for audit export"),
@@ -216,7 +221,12 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
     assert_eq!(db::list_companies(&conn).expect("companies").len(), 1);
     assert_eq!(db::list_customers(&conn).expect("customers").len(), 1);
     // El borrador se consume al emitir (misma transacción).
-    assert_eq!(db::list_invoices(&conn).expect("invoices").len(), 1);
+    assert_eq!(
+        db::list_invoices_filtered(&conn, Default::default())
+            .expect("invoices")
+            .len(),
+        1
+    );
     // `series_saved` (en la transacción de la serie) e `invoice_issued`.
     assert_eq!(db::list_audit_events(&conn).expect("audit").len(), 2);
     assert_eq!(

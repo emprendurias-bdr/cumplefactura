@@ -11,14 +11,15 @@
 //! proformas y albaranes salen sin QR ni huella y con «Documento sin valor fiscal».
 //! El logo (JPEG o PNG sin alpha, `services::logo`) se incrusta como XObject sin recodificar.
 
-use crate::db::{CommercialDocumentPdfData, InvoicePdfData};
+use crate::db::{CommercialDocumentPdfData, InvoicePdfData, InvoicePdfLine};
+use crate::domain::dates::spanish_date;
 use crate::domain::invoice::build_line;
 use crate::domain::tax::VatTreatment;
+use crate::services::export;
 use crate::services::logo::{self, LogoImage};
 use crate::services::qr::{self, QrEnvironment, VERIFACTU_LEGEND};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
 
 /// Milímetro en puntos PDF.
 const MM: f64 = 72.0 / 25.4;
@@ -49,9 +50,8 @@ pub fn write_invoice_pdf(
     invoice: &InvoicePdfData,
     qr_environment: QrEnvironment,
 ) -> Result<(), String> {
-    let path = new_target(target_path)?;
     let pdf = render(&invoice_sheet(invoice, qr_environment)?);
-    fs::write(path, pdf).map_err(|err| format!("PDF write error: {err}"))
+    export::write_new_file(target_path, pdf)
 }
 
 /// PDF de presupuesto, proforma o albarán. Devuelve el SHA-256 del fichero escrito.
@@ -59,21 +59,9 @@ pub fn write_commercial_document_pdf(
     target_path: &str,
     data: &CommercialDocumentPdfData,
 ) -> Result<String, String> {
-    let path = new_target(target_path)?;
     let pdf = render(&commercial_sheet(data)?);
-    fs::write(path, &pdf).map_err(|err| format!("PDF write error: {err}"))?;
+    export::write_new_file(target_path, &pdf)?;
     Ok(fiscal_contract::sha256_hex(&pdf))
-}
-
-fn new_target(target_path: &str) -> Result<PathBuf, String> {
-    let path = PathBuf::from(target_path);
-    if path.exists() {
-        return Err("target PDF already exists".to_string());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("PDF directory error: {err}"))?;
-    }
-    Ok(path)
 }
 
 struct Party {
@@ -97,6 +85,37 @@ struct Row {
     treatment: VatTreatment,
     surcharge_bp: i64,
     surcharge_cents: i64,
+}
+
+impl From<InvoicePdfLine> for Row {
+    fn from(line: InvoicePdfLine) -> Self {
+        Self {
+            description: line.description,
+            quantity: line.quantity,
+            unit_price_cents: line.unit_price_cents,
+            discount_bp: line.discount_rate_basis_points,
+            tax_bp: line.tax_rate_basis_points,
+            withholding_bp: line.withholding_rate_basis_points,
+            amount_cents: line.taxable_base_cents,
+            tax_cents: line.tax_cents,
+            withholding_cents: line.withholding_cents,
+            pending: line.price_pending,
+            treatment: line.vat_treatment,
+            surcharge_bp: line.surcharge_rate_basis_points,
+            surcharge_cents: line.surcharge_cents,
+        }
+    }
+}
+
+/// Emisor y cliente (nombre, NIF, dirección) en el orden de la cabecera.
+fn parties(company: [&String; 3], customer: [&String; 3]) -> [Party; 2] {
+    let party = |label, [name, tax_id, address]: [&String; 3]| Party {
+        label,
+        name: name.clone(),
+        tax_id: tax_id.clone(),
+        address: address.clone(),
+    };
+    [party("EMISOR", company), party("CLIENTE", customer)]
 }
 
 impl Row {
@@ -173,41 +192,21 @@ fn invoice_sheet(invoice: &InvoicePdfData, env: QrEnvironment) -> Result<Sheet, 
         heading,
         heading_size: 20.0,
         subtitle,
-        parties: [
-            Party {
-                label: "EMISOR",
-                name: invoice.company_legal_name.clone(),
-                tax_id: invoice.company_tax_id.clone(),
-                address: invoice.company_address.clone(),
-            },
-            Party {
-                label: "CLIENTE",
-                name: invoice.customer_display_name.clone(),
-                tax_id: invoice.customer_tax_id.clone(),
-                address: invoice.customer_address.clone(),
-            },
-        ],
+        parties: parties(
+            [
+                &invoice.company_legal_name,
+                &invoice.company_tax_id,
+                &invoice.company_address,
+            ],
+            [
+                &invoice.customer_display_name,
+                &invoice.customer_tax_id,
+                &invoice.customer_address,
+            ],
+        ),
         logo: load_logo(invoice.company_logo_path.as_deref()),
         details,
-        rows: invoice
-            .lines
-            .iter()
-            .map(|line| Row {
-                description: line.description.clone(),
-                quantity: line.quantity,
-                unit_price_cents: line.unit_price_cents,
-                discount_bp: line.discount_rate_basis_points,
-                tax_bp: line.tax_rate_basis_points,
-                withholding_bp: line.withholding_rate_basis_points,
-                amount_cents: line.taxable_base_cents,
-                tax_cents: line.tax_cents,
-                withholding_cents: line.withholding_cents,
-                pending: line.price_pending,
-                treatment: line.vat_treatment,
-                surcharge_bp: line.surcharge_rate_basis_points,
-                surcharge_cents: line.surcharge_cents,
-            })
-            .collect(),
+        rows: invoice.lines.iter().cloned().map(Row::from).collect(),
         show_prices: true,
         totals: Some((
             invoice.taxable_base_cents,
@@ -247,42 +246,27 @@ fn commercial_sheet(data: &CommercialDocumentPdfData) -> Result<Sheet, String> {
         .iter()
         .map(|item| {
             let built = build_line(item.line.clone(), false)?;
-            Ok(Row {
-                description: built.description,
-                quantity: built.quantity,
-                unit_price_cents: built.unit_price_cents,
-                discount_bp: built.discount_rate_basis_points.into(),
-                tax_bp: built.tax_rate_basis_points.into(),
-                withholding_bp: built.withholding_rate_basis_points.into(),
-                amount_cents: built.taxable_base_cents,
-                tax_cents: built.tax_cents,
-                withholding_cents: built.withholding_cents,
-                pending: false,
-                treatment: built.vat_treatment,
-                surcharge_bp: built.surcharge_rate_basis_points.into(),
-                surcharge_cents: built.surcharge_cents,
-            })
+            // Un documento comercial nunca sale «pendiente de precio».
+            Ok(Row::from(InvoicePdfLine {
+                price_pending: false,
+                ..built.into()
+            }))
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let p = &data.parties;
     Ok(Sheet {
         heading,
         heading_size,
         subtitle,
-        parties: [
-            Party {
-                label: "EMISOR",
-                name: data.company_legal_name.clone(),
-                tax_id: data.company_tax_id.clone(),
-                address: data.company_address.clone(),
-            },
-            Party {
-                label: "CLIENTE",
-                name: data.customer_display_name.clone(),
-                tax_id: data.customer_tax_id.clone(),
-                address: data.customer_address.clone(),
-            },
-        ],
-        logo: load_logo(data.company_logo_path.as_deref()),
+        parties: parties(
+            [&p.company_legal_name, &p.company_tax_id, &p.company_address],
+            [
+                &p.customer_display_name,
+                &p.customer_tax_id,
+                &p.customer_address,
+            ],
+        ),
+        logo: load_logo(p.company_logo_path.as_deref()),
         details,
         rows,
         show_prices: doc.show_prices,
@@ -864,17 +848,10 @@ fn optional_rate(basis_points: i64) -> String {
     }
 }
 
-/// ISO o RFC 3339 → `dd/mm/aaaa`; si no se entiende, tal cual.
-pub(crate) fn spanish_date(value: &str) -> String {
-    chrono::NaiveDate::parse_from_str(value.get(..10).unwrap_or(value), "%Y-%m-%d")
-        .map(|date| date.format("%d/%m/%Y").to_string())
-        .unwrap_or_else(|_| value.to_string())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::db::{InvoicePdfData, InvoicePdfLine};
+    use std::path::PathBuf;
 
     pub(crate) fn sample_invoice() -> InvoicePdfData {
         InvoicePdfData {

@@ -21,10 +21,10 @@
 //! numerar).
 
 use super::*;
+use crate::domain::dates::spanish_date;
 use crate::domain::invoice::{
     build_lines, calculate_totals, InvoiceDraftInput, InvoiceKind, InvoiceLineInput, InvoiceTotals,
 };
-use crate::services::pdf::spanish_date;
 use chrono::{Datelike, Local, Utc};
 use serde_json::json;
 
@@ -131,13 +131,7 @@ pub struct CommercialSeriesConfigInput {
 #[derive(Debug, Clone)]
 pub struct CommercialDocumentPdfData {
     pub document: CommercialDocument,
-    pub company_legal_name: String,
-    pub company_tax_id: String,
-    pub customer_display_name: String,
-    pub customer_tax_id: String,
-    pub company_address: String,
-    pub company_logo_path: Option<String>,
-    pub customer_address: String,
+    pub parties: PartyDetails,
 }
 
 // ?1 = hoy: `expired` se calcula al leer, sin proceso en segundo plano.
@@ -160,24 +154,20 @@ pub fn save_commercial_draft(
 }
 
 pub fn get_commercial_document(conn: &Connection, id: &str) -> Result<CommercialDocument, String> {
-    let header = conn
-        .query_row(
-            &format!("{SELECT_DOC} WHERE id = ?2"),
-            params![today_iso(), id],
-            summary_from_row,
-        )
-        .optional()
-        .map_err(db_error)?
-        .ok_or_else(|| "not_found".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT description, quantity, unit_price_cents, discount_rate_basis_points,
-                    tax_rate_basis_points, withholding_rate_basis_points, product_id, position
-             FROM commercial_document_lines WHERE document_id = ?1 ORDER BY position ASC",
-        )
-        .map_err(db_error)?;
-    let lines = stmt
-        .query_map(params![id], |row| {
+    let header = query_opt(
+        conn,
+        &format!("{SELECT_DOC} WHERE id = ?2"),
+        params![today_iso(), id],
+        summary_from_row,
+    )?
+    .ok_or_else(|| "not_found".to_string())?;
+    let lines = query_all(
+        conn,
+        "SELECT description, quantity, unit_price_cents, discount_rate_basis_points,
+                tax_rate_basis_points, withholding_rate_basis_points, product_id, position
+         FROM commercial_document_lines WHERE document_id = ?1 ORDER BY position ASC",
+        params![id],
+        |row| {
             Ok(CommercialDocumentLine {
                 line: InvoiceLineInput {
                     description: row.get(0)?,
@@ -193,10 +183,8 @@ pub fn get_commercial_document(conn: &Connection, id: &str) -> Result<Commercial
                 product_id: row.get(6)?,
                 position: row.get(7)?,
             })
-        })
-        .map_err(db_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(db_error)?;
+        },
+    )?;
     Ok(CommercialDocument { header, lines })
 }
 
@@ -230,28 +218,21 @@ pub fn list_commercial_documents(
             |row| row.get(0),
         )
         .map_err(db_error)?;
-    let mut stmt = conn
-        .prepare(&format!(
-            "{filtered} ORDER BY issue_date DESC, created_at DESC LIMIT ?7 OFFSET ?8"
-        ))
-        .map_err(db_error)?;
-    let items = stmt
-        .query_map(
-            params![
-                today,
-                filters.company_id,
-                filters.kind,
-                status,
-                customer_id,
-                filters.year,
-                pagination.limit(),
-                pagination.offset(),
-            ],
-            summary_from_row,
-        )
-        .map_err(db_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(db_error)?;
+    let items = query_all(
+        conn,
+        &format!("{filtered} ORDER BY issue_date DESC, created_at DESC LIMIT ?7 OFFSET ?8"),
+        params![
+            today,
+            filters.company_id,
+            filters.kind,
+            status,
+            customer_id,
+            filters.year,
+            pagination.limit(),
+            pagination.offset(),
+        ],
+        summary_from_row,
+    )?;
     Ok(CommercialDocumentPage { items, total })
 }
 
@@ -560,21 +541,14 @@ pub(crate) fn link_commercial_documents_to_issued(
     draft_id: &str,
     invoice_id: &str,
 ) -> Result<(), String> {
-    let linked = {
-        let mut stmt = tx
-            .prepare(
-                "SELECT id, kind FROM commercial_documents
-                 WHERE invoice_id = ?1
-                   AND EXISTS (SELECT 1 FROM invoices WHERE id = ?1 AND status = 'Draft')",
-            )
-            .map_err(db_error)?;
-        let rows = stmt
-            .query_map(params![draft_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(db_error)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(db_error)?
-    };
+    let linked = query_all(
+        tx,
+        "SELECT id, kind FROM commercial_documents
+         WHERE invoice_id = ?1
+           AND EXISTS (SELECT 1 FROM invoices WHERE id = ?1 AND status = 'Draft')",
+        params![draft_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
     let now = Utc::now().to_rfc3339();
     for (id, kind) in linked {
         tx.execute(
@@ -603,21 +577,12 @@ pub fn commercial_document_pdf_data(
     id: &str,
 ) -> Result<CommercialDocumentPdfData, String> {
     let document = get_commercial_document(conn, id)?;
-    let detail = party_details(
+    let parties = party_details(
         conn,
         &document.header.company_id,
         &document.header.customer_id,
     )?;
-    Ok(CommercialDocumentPdfData {
-        document,
-        company_legal_name: detail.company_legal_name,
-        company_tax_id: detail.company_tax_id,
-        customer_display_name: detail.customer_display_name,
-        customer_tax_id: detail.customer_tax_id,
-        company_address: detail.company_address,
-        company_logo_path: detail.company_logo_path,
-        customer_address: detail.customer_address,
-    })
+    Ok(CommercialDocumentPdfData { document, parties })
 }
 
 /// `P-2026-0014`: serie, año y número con `padding` cifras (4 por defecto).
@@ -692,27 +657,23 @@ fn series_config(
     company_id: &str,
     kind: &str,
 ) -> Result<CommercialSeriesConfig, String> {
-    let stored: Option<(String, i64)> = conn
-        .query_row(
-            "SELECT series_code, padding FROM commercial_series_configs WHERE company_id = ?1 AND kind = ?2",
-            params![company_id, kind],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(db_error)?;
+    let stored: Option<(String, i64)> = query_opt(
+        conn,
+        "SELECT series_code, padding FROM commercial_series_configs WHERE company_id = ?1 AND kind = ?2",
+        params![company_id, kind],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     let configured = stored.is_some();
     let (series_code, padding) = stored.unwrap_or_else(|| (default_series(kind).to_string(), 4));
     let year = Local::now().year();
-    let next: i64 = conn
-        .query_row(
-            "SELECT next_number FROM commercial_sequences
-             WHERE company_id = ?1 AND kind = ?2 AND series_code = ?3 AND fiscal_year = ?4",
-            params![company_id, kind, series_code, year],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?
-        .unwrap_or(1);
+    let next: i64 = query_opt(
+        conn,
+        "SELECT next_number FROM commercial_sequences
+         WHERE company_id = ?1 AND kind = ?2 AND series_code = ?3 AND fiscal_year = ?4",
+        params![company_id, kind, series_code, year],
+        |row| row.get(0),
+    )?
+    .unwrap_or(1);
     Ok(CommercialSeriesConfig {
         company_id: company_id.to_string(),
         kind: kind.to_string(),
@@ -762,14 +723,12 @@ fn save_draft_tx(
 
     let id = match &input.id {
         Some(id) => {
-            let current: Option<(String, String, String)> = tx
-                .query_row(
-                    "SELECT status, kind, company_id FROM commercial_documents WHERE id = ?1",
-                    params![id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()
-                .map_err(db_error)?;
+            let current: Option<(String, String, String)> = query_opt(
+                tx,
+                "SELECT status, kind, company_id FROM commercial_documents WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
             let (status, kind, company_id) = current.ok_or_else(|| "not_found".to_string())?;
             if status != "draft" {
                 return Err("not_draft".to_string());
@@ -938,6 +897,7 @@ fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CommercialDocum
     let series_code: String = row.get(4)?;
     let fiscal_year: i32 = row.get(5)?;
     let number: Option<i64> = row.get(6)?;
+    // Columna 22 = `COALESCE(number_padding, 4)`, la última de `SELECT_DOC`: van juntas.
     let padding: i64 = row.get(22)?;
     Ok(CommercialDocumentSummary {
         id: row.get(0)?,
@@ -1028,7 +988,7 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::tests::{company, customer};
+    use crate::db::tests::{customer, seeded_conn};
     use crate::domain::customer::Customer;
     use crate::domain::invoice::InvoiceIssueInput;
 
@@ -1040,17 +1000,13 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
-        let conn = test_conn();
-        let company = company();
-        insert_company(&conn, &company).expect("company");
-        let first = customer();
+        let (conn, company, first) = seeded_conn();
         // Otro id (uuid nuevo de `customer()`), otro nombre y NIF.
         let other = Customer {
             display_name: "Otro Cliente".to_string(),
             tax_id: "11111111H".to_string(),
             ..customer()
         };
-        upsert_customer(&conn, &first).expect("customer");
         upsert_customer(&conn, &other).expect("other customer");
         Fixture {
             conn,
@@ -1874,7 +1830,9 @@ mod tests {
             (1, advance.id.as_str())
         );
         assert_eq!(draft.notes, "Pago a 30 días");
-        let row = list_invoices(&f.conn).expect("list").remove(0);
+        let row = list_invoices_filtered(&f.conn, Default::default())
+            .expect("list")
+            .remove(0);
         assert_eq!(
             (row.payment_status.as_str(), row.paid_cents),
             ("partial", 10_000)

@@ -43,22 +43,19 @@ fn export_libro_expedidas(
     crate::db::audited_file_export(
         conn,
         &target_path,
-        || export::write_new_file(&target_path, &csv),
-        |tx, ()| {
+        // El SHA identifica el fichero en la auditoría sin guardar su ruta (ni en el payload).
+        || {
+            export::write_new_file(&target_path, &csv)
+                .map(|()| fiscal_contract::sha256_hex(csv.as_bytes()))
+        },
+        |tx, sha256| {
             let payload = serde_json::json!({
-                "target_path": target_path,
                 "company_id": company_id,
                 "from": from,
                 "to": to,
                 "invoices": resumen.facturas,
             });
-            crate::db::audit_change(
-                tx,
-                "export",
-                &target_path,
-                "libro_expedidas_exported",
-                &payload,
-            )
+            crate::db::audit_change(tx, "export", &sha256, "libro_expedidas_exported", &payload)
         },
     )?;
     let anuladas = if include_void {
@@ -88,16 +85,25 @@ mod tests {
         let conn = crate::db::test_conn();
         let target = std::env::temp_dir().join(format!("cf-libro-{}.csv", uuid::Uuid::new_v4()));
         let target_path = target.to_string_lossy().to_string();
-        export_libro_expedidas(&conn, "c1", "2026-01-01", "2026-12-31", target_path, false)
-            .expect("export");
+        export_libro_expedidas(
+            &conn,
+            "c1",
+            "2026-01-01",
+            "2026-12-31",
+            target_path.clone(),
+            false,
+        )
+        .expect("export");
+        let sha = fiscal_contract::sha256_hex(&std::fs::read(&target).expect("read"));
         let _ = std::fs::remove_file(&target);
-        let events: i64 = conn
+        let entity_id: String = conn
             .query_row(
-                "SELECT COUNT(*) FROM audit_events WHERE action = 'libro_expedidas_exported'",
+                "SELECT entity_id FROM audit_events WHERE action = 'libro_expedidas_exported'",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(events, 1);
+        assert_eq!(entity_id, sha);
+        assert!(!entity_id.contains(&target_path));
     }
 }

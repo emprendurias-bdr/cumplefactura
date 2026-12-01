@@ -75,3 +75,12 @@ test("SOAP endpoints have readable names", () => {
   assert.equal(envLabel("SistemaVerifactuPruebas"), "Pruebas AEAT");
   assert.equal(envLabel("Otro"), "Otro");
 });
+test("existing target and database errors read in Spanish", () => {
+  assert.equal(
+    errorText("target_file_exists"),
+    "Ya hay un fichero con ese nombre y CumpleFactura nunca lo sobrescribe. Elige otro nombre o vuelve a exportar.",
+  );
+  const db = errorText("database_error:database is locked");
+  assert.ok(db.startsWith(t("error.generico")));
+  assert.ok(db.includes("database is locked"));
+});

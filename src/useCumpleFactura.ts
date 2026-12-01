@@ -14,7 +14,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 import { errorText, t } from "./i18n/es";
 import { action, need } from "./lib/action";
 import { demoForms } from "./lib/demo";
@@ -39,6 +39,7 @@ import {
   percentToBasisPoints,
   productToForm,
   productToInvoiceLine,
+  renewedPath,
   resolvedSeriesCode,
 } from "./lib/format";
 import { currentYear, localRfc3339 } from "./lib/invoiceDate";
@@ -181,6 +182,16 @@ export function useCumpleFactura() {
   const updateSeriesForm = patcher(setSeriesForm);
   const applySeriesPreset = (preset: Partial<SeriesForm>) => setSeriesForm((current) => ({ ...current, ...preset }));
   const setPath: (key: PathKey, value: string) => void = patcher(setPaths);
+  const pathsRef = useRef(paths);
+  pathsRef.current = paths;
+  // Rust nunca sobrescribe: cada exportación se lleva su ruta y deja otra nueva, también si falla.
+  function takePath(key: PathKey) {
+    const used = pathsRef.current[key];
+    const next = renewedPath(used, key);
+    pathsRef.current = { ...pathsRef.current, [key]: next };
+    setPath(key, next);
+    return used;
+  }
 
   function applyExportDir(dir: string) {
     if (!dir.trim()) return;
@@ -499,7 +510,7 @@ export function useCumpleFactura() {
     }
   }
 
-  const exportsModel = useExports({ company, paths, setPath, exportDir, appDefaults, refreshData });
+  const exportsModel = useExports({ company, paths, setPath, takePath, exportDir, appDefaults, refreshData });
 
   /* --- Acciones con Rust --- */
 
@@ -789,6 +800,7 @@ export function useCumpleFactura() {
     refreshData,
     verifyFiscalChain,
     pickSavePath,
+    takePath,
     // Se aplanan en m: las pantallas y verify-ui-contract solo conocen los prefijos m/vf/docs/rec.
     ...exportsModel,
   };

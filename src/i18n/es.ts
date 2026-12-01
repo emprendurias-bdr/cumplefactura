@@ -973,6 +973,7 @@ const ERRORS: Record<string, string> = {
   audit_chain_moved: "Otra ventana o proceso guardó un cambio a la vez. No se ha guardado nada: repite la operación.",
   audit_requires_transaction: "No se ha guardado el cambio por un fallo interno del registro de auditoría. Repite la operación y, si sigue, avisa a soporte.",
   archived_xml_exists: "Ya hay un XML archivado con ese nombre y no se sobrescribe. Avisa a soporte.",
+  target_file_exists: "Ya hay un fichero con ese nombre y CumpleFactura nunca lo sobrescribe. Elige otro nombre o vuelve a exportar.",
   invoice_not_issued: "Emite la factura antes de registrar cobros.",
   payment_not_allowed: "Aquí no se pueden registrar cobros: solo en facturas emitidas y en proformas enviadas.",
   payment_exceeds_total: "El cobro supera lo que queda pendiente ({d}).",

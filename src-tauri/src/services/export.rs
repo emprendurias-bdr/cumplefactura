@@ -119,7 +119,7 @@ pub(crate) fn write_new_file(path: &str, contents: impl AsRef<[u8]>) -> Result<(
 pub(crate) fn new_target(path: &str) -> Result<&Path, String> {
     let target = Path::new(path);
     if target.exists() {
-        return Err("target file already exists".to_string());
+        return Err("target_file_exists".to_string());
     }
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("export directory error: {err}"))?;

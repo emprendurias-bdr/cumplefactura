@@ -112,8 +112,13 @@ pub fn commercial_document_pdf(
         &conn,
         &target_path,
         || {
-            pdf::write_commercial_document_pdf(&target_path, &data)
-                .map_err(|err| format!("io_error:{err}"))
+            pdf::write_commercial_document_pdf(&target_path, &data).map_err(|err| {
+                if err == "target_file_exists" {
+                    err
+                } else {
+                    format!("io_error:{err}")
+                }
+            })
         },
         |tx, sha256| {
             db::audit_change(

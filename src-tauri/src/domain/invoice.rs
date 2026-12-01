@@ -299,10 +299,7 @@ fn validate_draft(input: &InvoiceDraftInput) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn build_line(
-    input: InvoiceLineInput,
-    allow_negative: bool,
-) -> Result<InvoiceLine, String> {
+fn build_line(input: InvoiceLineInput, allow_negative: bool) -> Result<InvoiceLine, String> {
     require("line.description", &input.description)?;
     if input.quantity <= 0 {
         return Err("line.quantity must be positive".to_string());

@@ -13,7 +13,7 @@
 
 use crate::db::{CommercialDocumentPdfData, InvoicePdfData, InvoicePdfLine};
 use crate::domain::dates::spanish_date;
-use crate::domain::invoice::build_line;
+use crate::domain::invoice::build_lines;
 use crate::domain::tax::VatTreatment;
 use crate::services::export;
 use crate::services::logo::{self, LogoImage};
@@ -240,19 +240,24 @@ fn commercial_sheet(data: &CommercialDocumentPdfData) -> Result<Sheet, String> {
     if let Some(delivery_date) = &doc.delivery_date {
         details.push(format!("Fecha de entrega: {}", spanish_date(delivery_date)));
     }
-    let rows = data
-        .document
-        .lines
-        .iter()
-        .map(|item| {
-            let built = build_line(item.line.clone(), false)?;
-            // Un documento comercial nunca sale «pendiente de precio».
-            Ok(Row::from(InvoicePdfLine {
-                price_pending: false,
-                ..built.into()
-            }))
+    // Mismo cálculo que el total guardado: IVA sobre la base de cada grupo, no línea a línea.
+    let rows = build_lines(
+        data.document
+            .lines
+            .iter()
+            .map(|item| item.line.clone())
+            .collect(),
+        false,
+    )?
+    .into_iter()
+    // Un documento comercial nunca sale «pendiente de precio».
+    .map(|built| {
+        Row::from(InvoicePdfLine {
+            price_pending: false,
+            ..built.into()
         })
-        .collect::<Result<Vec<_>, String>>()?;
+    })
+    .collect::<Vec<_>>();
     let p = &data.parties;
     Ok(Sheet {
         heading,

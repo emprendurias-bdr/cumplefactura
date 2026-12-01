@@ -73,7 +73,7 @@ fn export_libro_expedidas(
         target_path,
         status: "created".to_string(),
         notes: vec![format!(
-            "{} facturas, {} filas (una por tipo impositivo). {anuladas}",
+            "{} facturas, {} filas (una por tipo impositivo y calificación). {anuladas}",
             resumen.facturas, resumen.filas
         )],
     })

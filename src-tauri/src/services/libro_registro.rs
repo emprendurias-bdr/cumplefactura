@@ -1,9 +1,11 @@
 //! Libro registro de facturas expedidas (RIVA, RD 1624/1992, art. 63) en CSV.
 //!
-//! Una fila por factura y por tipo impositivo (art. 63.5: si una factura lleva varios tipos,
-//! se distingue la parte de cada uno). Formato pensado para el importador de ContaPro
-//! (`invoices_issued`): separador `;`, cabeceras en minúscula, fecha `AAAA-MM-DD`, importes con
-//! coma decimal y UTF-8 con BOM. Las columnas que ContaPro no conoce las ignora.
+//! Una fila por factura, tipo impositivo y calificación (art. 63.4 RIVA: varios asientos
+//! correlativos si la factura lleva varios tipos; el apartado 5 está suprimido). Formato pensado
+//! para el importador de ContaPro (`invoices_issued`): separador `;`, cabeceras en minúscula, fecha
+//! `AAAA-MM-DD`, importes con coma decimal y UTF-8 con BOM. Las columnas que ContaPro no conoce las
+//! ignora. `tipo_operacion` usa el vocabulario de ContaPro solo cuando la equivalencia es exacta;
+//! la calificación de la AEAT va en `calificacion`.
 //!
 //! Qué entra: facturas emitidas (`Issued`), rectificadas (`Rectified`) y con la anulación pendiente
 //! de la AEAT (`VoidPending`) o rechazada (`VoidRejected`, sigue vigente) de la empresa cuya fecha
@@ -25,7 +27,18 @@ use rusqlite::{params, Connection};
 
 const HEADER: &str = "fecha;fecha_operacion;serie;numero;tipo_factura;cliente_nombre;cliente_nif;\
 base;porcentaje_iva;cuota_iva;porcentaje_recargo;cuota_recargo;porcentaje_irpf;retencion_irpf;\
-total;tipo_rectificativa;factura_rectificada;fecha_factura_rectificada;tipo_operacion\n";
+total;tipo_rectificativa;factura_rectificada;fecha_factura_rectificada;tipo_operacion;calificacion\n";
+
+/// Valor de ContaPro solo con equivalencia exacta (casillas distintas del 303); si no, vacío.
+fn tipo_operacion(calificacion: &str) -> &'static str {
+    match calificacion {
+        "S1" => "venta_nacional",
+        "E1" => "venta_exenta_int",
+        "E2" => "exportacion",
+        "E5" => "venta_intra",
+        _ => "",
+    }
+}
 
 /// Resultado para la UI: cuántas facturas y filas se escribieron.
 pub struct LibroResumen {
@@ -101,25 +114,30 @@ pub fn libro_expedidas_csv(
             Some((num_serie, issued_at)) => (export::cell(num_serie), issued_at[..10].to_string()),
             None => (String::new(), String::new()),
         };
-        // Por tipo de IVA, de recargo (N3) y de IRPF, para no mezclar porcentajes en una fila.
-        let group_rows = |id: &str, sign: i64| -> Result<Vec<[i64; 7]>, String> {
+        // Por tipo de IVA, de recargo (N3) y de IRPF, para no mezclar porcentajes en una fila,
+        // y calificación, como el desglose del XML.
+        let group_rows = |id: &str, sign: i64| -> Result<Vec<(String, [i64; 7])>, String> {
             query_all(
                 conn,
                 "SELECT tax_rate_basis_points, surcharge_rate_basis_points, withholding_rate_basis_points,
-                        SUM(taxable_base_cents), SUM(tax_cents), SUM(surcharge_cents), SUM(withholding_cents)
+                        vat_treatment, SUM(taxable_base_cents), SUM(tax_cents), SUM(surcharge_cents),
+                        SUM(withholding_cents)
                  FROM invoice_lines WHERE invoice_id = ?1
-                 GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2 DESC, 3",
+                 GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, 2 DESC, 3, 4",
                 params![id],
                 |row| {
-                    Ok([
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        sign * row.get::<_, i64>(3)?,
-                        sign * row.get::<_, i64>(4)?,
-                        sign * row.get::<_, i64>(5)?,
-                        sign * row.get::<_, i64>(6)?,
-                    ])
+                    Ok((
+                        row.get::<_, String>(3)?,
+                        [
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            sign * row.get::<_, i64>(4)?,
+                            sign * row.get::<_, i64>(5)?,
+                            sign * row.get::<_, i64>(6)?,
+                            sign * row.get::<_, i64>(7)?,
+                        ],
+                    ))
                 },
             )
         };
@@ -136,7 +154,7 @@ pub fn libro_expedidas_csv(
         // Anulada (solo con `include_void`): una fila a cero; no suma ni resta nada al periodo.
         let lines = if estado == "ANULADA" {
             anuladas += 1;
-            vec![[0; 7]]
+            vec![("S1".to_string(), [0; 7])]
         } else {
             let mut lines = match (invoice.method.as_deref(), &invoice.rectified_id) {
                 (Some("S"), Some(original)) => group_rows(original, -1)?,
@@ -145,7 +163,8 @@ pub fn libro_expedidas_csv(
             lines.extend(group_rows(&invoice.id, 1)?);
             lines
         };
-        for [iva_bp, recargo_bp, irpf_bp, base, cuota, recargo, retencion] in lines {
+        for (calificacion, [iva_bp, recargo_bp, irpf_bp, base, cuota, recargo, retencion]) in lines
+        {
             // Recargo de equivalencia (N3): columnas vacías si la fila no lleva.
             let (recargo_pct, recargo_cuota) = if recargo_bp == 0 && recargo == 0 {
                 (String::new(), String::new())
@@ -154,7 +173,7 @@ pub fn libro_expedidas_csv(
             };
             // Fecha de operación vacía: hoy coincide siempre con la de expedición (art. 63.3).
             csv.push_str(&format!(
-                "{};;{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};venta_nacional",
+                "{};;{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}",
                 &invoice.issued_at[..10],
                 export::cell(&invoice.series),
                 export::cell(&invoice.num_serie),
@@ -172,6 +191,8 @@ pub fn libro_expedidas_csv(
                 invoice.method.as_deref().unwrap_or(""),
                 rect_number,
                 rect_date,
+                tipo_operacion(&calificacion),
+                calificacion,
             ));
             if include_void {
                 csv.push(';');
@@ -268,11 +289,11 @@ mod tests {
             libro_expedidas_csv(&conn, "co", "2026-04-01", "2026-06-30", false).expect("libro");
         let expected = format!(
             "\u{feff}{HEADER}\
-2026-04-02;;\"A\";\"A-1\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";100,00;21,00;21,00;;;0,00;0,00;121,00;;;;venta_nacional\n\
-2026-04-15;;\"A\";\"A-2\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";100,00;21,00;21,00;;;0,00;0,00;121,00;;;;venta_nacional\n\
-2026-04-15;;\"A\";\"A-2\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";200,00;10,00;20,00;;;0,00;0,00;220,00;;;;venta_nacional\n\
-2026-05-03;;\"R\";\"R-1\";R1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";-10,00;21,00;-2,10;;;0,00;0,00;-12,10;I;\"A-1\";2026-04-02;venta_nacional\n\
-2026-06-30;;\"A\";\"A-3\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";500,00;21,00;105,00;;;15,00;75,00;530,00;;;;venta_nacional\n"
+2026-04-02;;\"A\";\"A-1\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";100,00;21,00;21,00;;;0,00;0,00;121,00;;;;venta_nacional;S1\n\
+2026-04-15;;\"A\";\"A-2\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";100,00;21,00;21,00;;;0,00;0,00;121,00;;;;venta_nacional;S1\n\
+2026-04-15;;\"A\";\"A-2\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";200,00;10,00;20,00;;;0,00;0,00;220,00;;;;venta_nacional;S1\n\
+2026-05-03;;\"R\";\"R-1\";R1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";-10,00;21,00;-2,10;;;0,00;0,00;-12,10;I;\"A-1\";2026-04-02;venta_nacional;S1\n\
+2026-06-30;;\"A\";\"A-3\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";500,00;21,00;105,00;;;15,00;75,00;530,00;;;;venta_nacional;S1\n"
         );
         assert_eq!(csv, expected);
         assert_eq!((resumen.facturas, resumen.filas), (4, 5));
@@ -289,11 +310,11 @@ mod tests {
         let (csv, resumen) =
             libro_expedidas_csv(&conn, "co", "2026-04-01", "2026-06-30", true).expect("libro");
         let lines: Vec<&str> = csv.lines().collect();
-        assert!(lines[0].ends_with(";tipo_operacion;estado"));
+        assert!(lines[0].ends_with(";tipo_operacion;calificacion;estado"));
         let voided: Vec<&&str> = lines.iter().filter(|l| l.contains("\"A-4\"")).collect();
         assert_eq!(
             voided,
-            [&"2026-05-10;;\"A\";\"A-4\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";0,00;0,00;0,00;;;0,00;0,00;0,00;;;;venta_nacional;ANULADA"]
+            [&"2026-05-10;;\"A\";\"A-4\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\";0,00;0,00;0,00;;;0,00;0,00;0,00;;;;venta_nacional;S1;ANULADA"]
         );
         assert!(lines[1].ends_with(";RECTIFICADA") && lines[2].ends_with(";EMITIDA"));
         // Quitando la anulada y la columna `estado`, queda el CSV de referencia.
@@ -399,6 +420,79 @@ mod tests {
             rows[1]
         );
         assert!(rows[1].ends_with(";ANULACION_PENDIENTE"), "{}", rows[1]);
+    }
+
+    /// Una fila por calificación: S1 al 21 %, y al 0 % E1, E5, N2, S1 y S2 por separado; solo
+    /// las equivalencias exactas llevan `tipo_operacion`.
+    #[test]
+    fn one_row_per_vat_treatment() {
+        let conn = test_conn();
+        seed(&conn);
+        conn.execute_batch(
+            "INSERT INTO invoices (id, company_id, customer_id, fiscal_year, series, number, kind, status,
+                                   taxable_base_cents, tax_cents, withholding_cents, total_cents, created_at, issued_at)
+             VALUES ('q1', 'co', 'cu', 2026, 'A', 6, 'Complete', 'Issued', 60000, 2100, 0, 62100, 'x', '2026-10-01T10:00:00+02:00');
+             INSERT INTO invoice_lines (id, invoice_id, position, description, quantity, unit_price_cents,
+                                        taxable_base_cents, tax_rate_basis_points, tax_cents, vat_treatment,
+                                        withholding_rate_basis_points, withholding_cents)
+             VALUES ('q1a', 'q1', 1, 'X', 1, 10000, 10000, 2100, 2100, 'S1', 0, 0),
+                    ('q1b', 'q1', 2, 'X', 1, 10000, 10000, 0, 0, 'S1', 0, 0),
+                    ('q1c', 'q1', 3, 'X', 1, 10000, 10000, 0, 0, 'E1', 0, 0),
+                    ('q1d', 'q1', 4, 'X', 1, 10000, 10000, 0, 0, 'E5', 0, 0),
+                    ('q1e', 'q1', 5, 'X', 1, 10000, 10000, 0, 0, 'N2', 0, 0),
+                    ('q1f', 'q1', 6, 'X', 1, 10000, 10000, 0, 0, 'S2', 0, 0);",
+        )
+        .expect("seed calificaciones");
+        let (csv, resumen) =
+            libro_expedidas_csv(&conn, "co", "2026-10-01", "2026-10-31", false).expect("libro");
+        let fixed = "2026-10-01;;\"A\";\"A-6\";F1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\"";
+        let zero = "100,00;0,00;0,00;;;0,00;0,00;100,00;;;";
+        assert_eq!(
+            csv.lines().skip(1).collect::<Vec<_>>(),
+            [
+                format!("{fixed};100,00;21,00;21,00;;;0,00;0,00;121,00;;;;venta_nacional;S1"),
+                format!("{fixed};{zero};venta_exenta_int;E1"),
+                format!("{fixed};{zero};venta_intra;E5"),
+                format!("{fixed};{zero};;N2"),
+                format!("{fixed};{zero};venta_nacional;S1"),
+                format!("{fixed};{zero};;S2"),
+            ]
+        );
+        assert_eq!(resumen.filas, 6);
+    }
+
+    /// Sustitución de una entrega intracomunitaria: la original se resta y la nueva se suma, las
+    /// dos como E5.
+    #[test]
+    fn substitution_of_e5_keeps_calificacion() {
+        let conn = test_conn();
+        seed(&conn);
+        conn.execute_batch(
+            "INSERT INTO invoices (id, company_id, customer_id, fiscal_year, series, number, kind, status,
+                                   rectifies_invoice_id, rectification_reason_code, rectification_method,
+                                   taxable_base_cents, tax_cents, withholding_cents, total_cents, created_at, issued_at)
+             VALUES ('e5', 'co', 'cu', 2026, 'A', 7, 'Complete', 'Issued', NULL, NULL, NULL, 10000, 0, 0, 10000, 'x', '2026-11-02T10:00:00+01:00'),
+                    ('e5s', 'co', 'cu', 2026, 'R', 3, 'Rectifying', 'Issued', 'e5', 'R1', 'S', 8000, 0, 0, 8000, 'x', '2026-11-20T10:00:00+01:00');
+             INSERT INTO invoice_lines (id, invoice_id, position, description, quantity, unit_price_cents,
+                                        taxable_base_cents, tax_rate_basis_points, tax_cents, vat_treatment,
+                                        withholding_rate_basis_points, withholding_cents)
+             VALUES ('le5', 'e5', 1, 'Entrega UE', 1, 10000, 10000, 0, 0, 'E5', 0, 0),
+                    ('le5s', 'e5s', 1, 'Entrega UE', 1, 8000, 8000, 0, 0, 'E5', 0, 0);",
+        )
+        .expect("seed E5");
+        let (csv, _) =
+            libro_expedidas_csv(&conn, "co", "2026-11-01", "2026-11-30", false).expect("libro");
+        let fixed = "2026-11-20;;\"R\";\"R-3\";R1;\"Cliente; Demo \"\"SA\"\"\";\"A00000000\"";
+        let rect = "S;\"A-7\";2026-11-02;venta_intra;E5";
+        assert_eq!(
+            csv.lines()
+                .filter(|l| l.contains("\"R-3\""))
+                .collect::<Vec<_>>(),
+            [
+                format!("{fixed};-100,00;0,00;0,00;;;0,00;0,00;-100,00;{rect}"),
+                format!("{fixed};80,00;0,00;0,00;;;0,00;0,00;80,00;{rect}"),
+            ]
+        );
     }
 
     #[test]

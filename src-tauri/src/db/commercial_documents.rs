@@ -1581,6 +1581,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pdf_vat_row_matches_stored_total() {
+        let mut f = fixture();
+        let mut quote = input(&f, "quote");
+        quote.lines = vec![line("A", 1, 1_500), line("B", 1, 1_500)];
+        let quote = save_commercial_draft(&mut f.conn, quote).expect("quote");
+        assert_eq!(quote.header.tax_cents, 567);
+        assert_eq!(quote.header.total_cents, 2_861);
+
+        let target = temp_pdf();
+        let data = commercial_document_pdf_data(&f.conn, &quote.header.id).expect("data");
+        crate::services::pdf::write_commercial_document_pdf(&target, &data).expect("pdf");
+        let bytes = std::fs::read(&target).expect("read");
+        std::fs::remove_file(&target).expect("cleanup");
+        let text = String::from_utf8_lossy(&bytes);
+
+        assert!(text.contains("(5,67 \\200) Tj"), "{text}");
+        assert!(!text.contains("(5,68 \\200) Tj"));
+    }
+
     /// Muestras de `docs/ux/pdf`: `CF_UX_PDF_DIR=<dir> CF_UX_LOGO=<png> cargo test -- --ignored render_ux`.
     #[test]
     #[ignore]

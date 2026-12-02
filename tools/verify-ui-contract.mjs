@@ -1,11 +1,17 @@
-// UI contract: invoke() names in src/**/*.{ts,tsx} vs Tauri commands registered in src-tauri/src/lib.rs,
-// plus visible labels, guards and limits of the fiscal workflow.
+// Contrato de UI (paso ui_contract del gate; también en CI).
+//
+// Qué comprueba: que los invoke() de src/**/*.{ts,tsx,js,jsx} coinciden con los comandos Tauri
+//   registrados en src-tauri/src/lib.rs (ninguno sobra ni falta), y que existen las etiquetas,
+//   guardas (disabled=…) y límites visibles del flujo fiscal, la declaración responsable leída
+//   de docs/legal y que la contraseña del certificado no va al almacenamiento del navegador.
+//   Imprime un resumen JSON; no escribe evidencia. Falla (exit 1) si falla cualquier comprobación.
+// Cómo se ejecuta: `npm run validate:ui-contract`.
+// Variables de entorno: ninguna.
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { root } from "./lib.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const srcDir = path.join(root, "src");
 
 function listSourceFiles(dir) {
@@ -78,6 +84,7 @@ const checks = [
     "invoice_export_pdf",
     "invoice_export_json",
     "invoice_export_csv",
+    "libro_expedidas_export",
     "fiscal_audit_export",
     "audit_list",
     "fiscal_record_list",
@@ -87,8 +94,12 @@ const checks = [
     "verifactu_xml_draft_export",
     "verifactu_xml_anulacion_draft_export",
     "verifactu_submit_preflight",
-    "verifactu_submit",
+    "remision_run",
+    "remision_status",
     "verifactu_submission_list",
+    "verifactu_pending_anulacion",
+    "invoice_anulacion_rejection",
+    "invoice_void_desist",
     "rectification_advice",
     "commercial_document_list",
     "commercial_document_get",
@@ -155,6 +166,9 @@ const checks = [
     "Exportar XML",
     "Comprobación previa",
     "Enviar a la AEAT",
+    "Reintentar ahora",
+    "Sin remitir",
+    "Cerrar igualmente",
     "Contraseña del certificado",
     "Solo durante esta sesión",
     "Recordar en este equipo",
@@ -165,12 +179,14 @@ const checks = [
     "Certificado vault",
     "Exportar auditoría",
     "Exportar CSV",
+    "Libro de expedidas",
+    "Incluir facturas anuladas",
     "Exportar JSON",
     "Descargar PDF",
     "Crear copia de seguridad",
     "Validar copia",
     "Restaurar",
-    "Entorno del QR de la factura",
+    "QR tributario:",
     "Factura verificable en la sede electrónica de la AEAT.",
     "Presupuestos, proformas y albaranes.",
     "Facturas que se repiten.",
@@ -191,7 +207,7 @@ const checks = [
     "disabled={!canIssue}",
     "disabled={!issued}",
     "disabled={!canPreflight || !pkgForThis}",
-    "disabled={!canSubmit || !pkgForThis}",
+    "disabled={!canRetryNow}",
     "disabled={!validated}",
     "disabled={reason !== null}",
   ].map((snippet) => ({
@@ -200,8 +216,8 @@ const checks = [
     detail: `UI guard '${snippet}' exists.`,
   })),
   ...[
-    "Esta versión no envía sola.",
-    "No se envía a la AEAT al emitir",
+    "Se envía sola a la AEAT.",
+    "se reintenta al abrir la app y al menos cada hora",
     "sin llamada AEAT real ni CSV",
     "el gate no llama a AEAT",
     "Solo el sidecar local con HMAC y certificado puede llamar a la AEAT",
@@ -223,6 +239,28 @@ checks.push({
   ok: !/(localStorage|sessionStorage)[^\n]*[Pp]assword|[Pp]assword[^\n]*(localStorage|sessionStorage)/.test(sourceText),
   detail: "certificate password is never written to localStorage/sessionStorage.",
 });
+
+// L2: la declaración responsable se muestra en Ajustes › Acerca de, leída del documento legal al
+// compilar (sin copias en src/). El documento debe conservar el formato que lee src/legal/declaracion.ts.
+const declaracionMd = fs.readFileSync(path.join(root, "docs", "legal", "DECLARACION_RESPONSABLE_SIF.md"), "utf8").replace(/\r\n/g, "\n");
+const declaracionBody = declaracionMd.slice(Math.max(0, declaracionMd.indexOf("\n## 2."))).split(/\n---\n/)[1] ?? "";
+checks.push(
+  {
+    id: "legal:declaracion_imported_from_doc",
+    ok: includesText('docs/legal/DECLARACION_RESPONSABLE_SIF.md?raw"') && includesText("AjustesAcerca"),
+    detail: "Ajustes › Acerca de renders the declaration from docs/legal/DECLARACION_RESPONSABLE_SIF.md.",
+  },
+  {
+    id: "legal:declaracion_format",
+    ok: ["a", "c", "h", "i", "k"].every((letter) => new RegExp(`^${letter}\\) \\*\\*`, "m").test(declaracionBody)),
+    detail: "Declaration section 2 sits between '---' rules and keeps letters a), c), h), i), k).",
+  },
+  {
+    id: "legal:declaracion_not_duplicated",
+    ok: !includesText("cumple con lo dispuesto en el artículo 29.2.j)"),
+    detail: "Declaration text is not copied into src/.",
+  },
+);
 
 // Registro Rust: cada comando invocado existe y cada comando registrado se usa.
 const libRs = fs.readFileSync(path.join(root, "src-tauri", "src", "lib.rs"), "utf8");

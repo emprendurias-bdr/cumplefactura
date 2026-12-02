@@ -1,16 +1,22 @@
-// Browser smoke: Playwright against mocked Tauri invoke (local MVP flows) on the BDR UI (design.md).
-// Recorrido: primer arranque → cliente → producto → editor → emitir con confirmación → filtros →
-// XML → contraseña en memoria → comprobación previa → envío (CSV ficticio) → copias → presupuesto
-// → recurrente → borrador recurrente emitido desde la lista → cobro («Cobrada») → albaranes sin
-// precio que bloquean la emisión hasta poner precio → modo oscuro. Las observaciones salen en la ficha. Mantiene el formato de evidencia (latest-browser-smoke.json/png).
+// Smoke de navegador (paso browser_smoke del gate).
+//
+// Qué comprueba: la UI BDR (design.md) en Chromium headless con Playwright, sobre Vite y un
+//   mock local de invoke() de Tauri (browser-tauri-mock.mjs): no ejecuta Rust ni el sidecar.
+//   Recorrido: primer arranque → cliente → producto → editor → emitir con confirmación → filtros →
+//   XML → contraseña en memoria → comprobación previa → envío (CSV ficticio) → copias → presupuesto
+//   → recurrente → borrador recurrente emitido desde la lista → cobro («Cobrada») → albaranes sin
+//   precio que bloquean la emisión hasta poner precio → modo oscuro. Exige los límites visibles,
+//   que la contraseña no llegue al almacenamiento del navegador y la consola sin errores.
+//   Escribe latest-browser-smoke.json y .png (y copias con fecha, que no se versionan).
+// Cómo se ejecuta: `npm run validate:browser-smoke` (necesita los navegadores de Playwright).
+// Variables de entorno: CUMPLEFACTURA_BROWSER_SMOKE_PORT (1421 por defecto),
+//   CUMPLEFACTURA_CHROMIUM_PATH (Chromium del sistema si no coincide con Playwright).
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { installTauriMock, withViteServer } from "./browser-tauri-mock.mjs";
+import { evidenceDir, root } from "./lib.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const evidenceDir = resolve(root, "tests", "regulatory", "evidence");
 const port = Number(process.env.CUMPLEFACTURA_BROWSER_SMOKE_PORT ?? "1421");
 const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 const screenshotPath = resolve(evidenceDir, `browser-smoke-${timestamp}.png`);
@@ -95,12 +101,12 @@ const result = await withViteServer({ root, port, logPath: serverLogPath }, asyn
 
     // Verifactu antes de emitir: botones deshabilitados y límites honestos.
     await goToSection(page, "Verifactu");
-    await expectTextVisible(page, "Esta versión no envía sola.");
+    await expectTextVisible(page, "Se envía sola a la AEAT.");
     await expect(page.getByRole("button", { name: "Comprobación previa", exact: true })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Enviar a la AEAT", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Reintentar ahora", exact: true })).toBeDisabled();
     await openTechnical(page);
     initialVisibleLimits = await bodyHas(page, {
-      noSend: "Esta versión no envía sola",
+      noSend: "Se envía sola a la AEAT",
       gateNoAeat: "el gate no llama a AEAT",
       externalBlocked: "sin llamada AEAT real ni CSV",
     });
@@ -144,14 +150,14 @@ const result = await withViteServer({ root, port, logPath: serverLogPath }, asyn
     await clickByRole(page, "Guardar borrador");
     await expectTextVisible(page, "Borrador guardado.");
     await clickByRole(page, "Emitir factura");
-    const confirm = page.getByRole("dialog", { name: /¿Emitir la factura A-1\?/ });
+    const confirm = page.getByRole("dialog", { name: /¿Emitir la factura A-001\?/ });
     await expect(confirm).toBeVisible();
-    await expect(confirm.getByText("No se envía a la AEAT al emitir", { exact: false })).toBeVisible();
+    await expect(confirm.getByText("Se envía sola a la AEAT al emitir", { exact: false })).toBeVisible();
     await expect(confirm.getByRole("button", { name: "Emitir", exact: true })).toBeDisabled();
     await confirm.getByLabel("Lo entiendo").check();
     await confirm.getByRole("button", { name: "Emitir", exact: true }).click();
-    await expectTextVisible(page, "Factura A-1 emitida.");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("A-1");
+    await expectTextVisible(page, "Factura A-001 emitida.");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("A-001");
     await expectTextVisible(page, "Registro de alta guardado · XML sin exportar");
     await expect(page.getByRole("region", { name: "Observaciones" }).getByText("Pago por transferencia a 30 días.")).toBeVisible();
 
@@ -171,8 +177,10 @@ const result = await withViteServer({ root, port, logPath: serverLogPath }, asyn
     finalVisibleLimits = await bodyHas(page, { noAeatCsv: "sin llamada AEAT real ni CSV", gateNoAeat: "el gate no llama a AEAT" });
     await clickByRole(page, "Comprobación previa");
     await expectTextVisible(page, "Todo listo para enviar.");
-    await clickByRole(page, "Enviar a la AEAT");
-    await expectTextVisible(page, "Aceptada por la AEAT · A-1.");
+    // S4: la cola envía sola al escribir la contraseña si el envío está encendido; si no, a mano.
+    const retryNow = page.getByRole("button", { name: "Reintentar ahora", exact: true });
+    if (await retryNow.isEnabled()) await retryNow.click();
+    await expectTextVisible(page, "Aceptada por la AEAT · A-001.");
     await expect(page.getByRole("table", { name: "Envíos a la AEAT" }).getByText("MOCK-CSV")).toBeVisible();
     passwordPersisted = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes("mock-pass-123"));
     if (passwordPersisted) throw new Error("La contraseña del certificado no puede guardarse en el almacenamiento del navegador.");
@@ -225,7 +233,7 @@ const result = await withViteServer({ root, port, logPath: serverLogPath }, asyn
     const recurringConfirm = page.getByRole("dialog", { name: /¿Emitir la factura/ });
     await recurringConfirm.getByLabel("Lo entiendo").check();
     await recurringConfirm.getByRole("button", { name: "Emitir", exact: true }).click();
-    await expectTextVisible(page, "Factura A-2 emitida.");
+    await expectTextVisible(page, "Factura A-002 emitida.");
     await expectTextVisible(page, "Recurrente · Cuota mantenimiento web · ");
 
     // Cobro: registrar el total y ver «Cobrada».

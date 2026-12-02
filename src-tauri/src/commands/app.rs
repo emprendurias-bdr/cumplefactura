@@ -19,10 +19,7 @@ pub struct AppDefaults {
 /// Resuelve y crea la carpeta de exportación por defecto.
 #[tauri::command]
 pub fn app_defaults_get(app: AppHandle) -> Result<AppDefaults, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("cannot resolve app data dir: {err}"))?;
+    let app_data_dir = crate::db::app_data_dir(&app)?;
     let export_dir = resolve_export_dir(&app, &app_data_dir);
     fs::create_dir_all(&export_dir).map_err(|err| format!("cannot create export dir: {err}"))?;
     Ok(AppDefaults {
@@ -36,8 +33,12 @@ pub fn app_defaults_get(app: AppHandle) -> Result<AppDefaults, String> {
     })
 }
 
-/// `Documentos/CumpleFactura`, o `<datos de la app>/exports` si no hay carpeta de documentos.
+/// `Documentos/CumpleFactura`, o `<datos de la app>/exports` si no hay carpeta de documentos o si
+/// la carpeta de datos está redirigida (prueba de escritorio: no debe escribir en Documentos).
 fn resolve_export_dir(app: &AppHandle, app_data_dir: &Path) -> PathBuf {
+    if crate::db::data_dir_override(std::env::var(crate::db::DATA_DIR_ENV).ok()).is_some() {
+        return app_data_dir.join("exports");
+    }
     app.path()
         .document_dir()
         .map(|dir| dir.join("CumpleFactura"))

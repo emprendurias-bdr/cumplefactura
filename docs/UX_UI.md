@@ -1,7 +1,7 @@
 # UX/UI — CumpleFactura (rediseño)
 
 Propuesta v2 · octubre 2026 · sigue la Guía de marca BDR v1.0 y es coherente con Empéñate, DocGen y Alquílame.
-Maquetas: `docs/mockups/` (HTML + PNG a 1440×900). Plan de trabajo: `docs/IMPLEMENTACION_UX_UI.md`.
+Maquetas: `docs/mockups/` (HTML + PNG a 1440×900). Plan de trabajo: `docs/archivo/IMPLEMENTACION_UX_UI.md`.
 
 ![Facturas](mockups/cumplefactura-1-facturas.png)
 
@@ -94,7 +94,7 @@ WCAG 2.2 AA claro y oscuro; los pasos Verifactu llevan texto además de punto de
 - **Online y offline**: escritorio funciona sin conexión con cola de envío; la web tolera caídas de la AEAT y cortes breves (reglas abajo, en la segunda ronda).
 - Tema según el sistema, con ajuste del usuario. Densidad ajustable.
 - Marca BDR con Violeta; estado fiscal de cuatro pasos siempre visible.
-- Stack: se mantiene Vite + React (corre igual en Tauri y en la web); se comparte la capa de UI con ContaPro y la app de modelos mediante el paquete `@bdr/ui` (ver `IMPLEMENTACION_UX_UI.md`).
+- Stack: se mantiene Vite + React (corre igual en Tauri y en la web); se comparte la capa de UI con ContaPro y la app de modelos mediante el paquete `@bdr/ui` (ver `archivo/IMPLEMENTACION_UX_UI.md`).
 - Partir `App.tsx` en `features/` (invoices, customers, products, verifactu, settings).
 - Las facturas emitidas entran en ContaPro con su chip fiscal de origen.
 - Login: Cuenta BDR común, opcional en Tauri.

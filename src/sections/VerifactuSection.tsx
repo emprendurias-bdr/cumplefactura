@@ -1,13 +1,13 @@
 /**
  * Verifactu (UX_UI.md §Pantallas 4, maquetas 4–5). Hero «Estado fiscal» con «Comprobar integridad».
- * Un solo aviso honesto: esta versión no envía sola ni tiene cola; envías tú y reintentas tú.
+ * Aviso de que la cola de remisión (S4) envía sola; en «Conexión» se ve lo que le queda pendiente.
  * Factura elegida + sus 5 pasos; envío (VerifactuEnvio); envíos a la AEAT (F3, con «Reintentar»
  * para los «Sin confirmar»); cadena de registros; conexión y certificado (caducidad leída en la
  * comprobación previa). Lo técnico va dentro de «Herramientas técnicas» (VerifactuTecnico).
  */
 import { envLabel, t } from "../i18n/es";
 import { invoiceDate, isoDate, timeOf } from "../lib/invoiceDate";
-import { short } from "../lib/format";
+import { aeatErrors, short } from "../lib/format";
 import { invoiceNumber } from "../lib/numberProposal";
 import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
@@ -15,12 +15,19 @@ import { Card } from "../ui/Card";
 import { DataTable } from "../ui/DataTable";
 import { Field, Select } from "../ui/Field";
 import { Accent, Hero } from "../ui/Hero";
-import { chainStatus, expiryStatus, preflightStatus, recordType, submissionStatus } from "../ui/status";
+import { chainSize, chainStatus, expiryStatus, preflightStatus, recordType, remisionStatus, sendingStatus, submissionStatus } from "../ui/status";
 import { StatusChip } from "../ui/StatusChip";
 import { Stepper } from "../ui/Stepper";
+import type { VerifactuSubmissionSummary } from "../types";
 import { customerName, invoiceProgress, type Ctx } from "./ctx";
 import { VerifactuEnvio } from "./VerifactuEnvio";
 import { VerifactuTecnico } from "./VerifactuTecnico";
+
+/** S1: SOAP Fault y todos los códigos de error de un envío, en una línea. */
+function submissionErrors(row: VerifactuSubmissionSummary): string {
+  const codes = aeatErrors(row).map((e) => [e.codigo, e.descripcion].filter(Boolean).join(" "));
+  return [row.soap_fault, ...codes].filter(Boolean).join(" · ") || "—";
+}
 
 export function VerifactuSection(c: Ctx) {
   const { m, vf } = c;
@@ -42,7 +49,7 @@ export function VerifactuSection(c: Ctx) {
             {t("vf.estado")} <Accent>{t("vf.fiscal")}</Accent>
           </>
         }
-        chip={<StatusChip status={chainStatus(m.fiscalChain?.valid, m.fiscalChain?.total_records)} />}
+        chip={<StatusChip status={chainStatus(m.fiscalChain?.valid, chainSize(m.fiscalChain))} />}
         secondary={<Button icon="refresh" onClick={() => void m.verifyFiscalChain()}>{t("vf.comprobarIntegridad")}</Button>}
       />
       <Callout tone="info" title={t("vf.avisoTitulo")}>{t("vf.aviso")}</Callout>
@@ -88,12 +95,13 @@ export function VerifactuSection(c: Ctx) {
               { key: "entorno", header: t("vf.entorno"), cell: (row) => envLabel(row.endpoint_name) },
               { key: "estado", header: t("facturas.estado"), cell: (row) => <StatusChip status={submissionStatus(row.status)} /> },
               { key: "csv", header: t("vf.csv"), cell: (row) => <span className="m">{row.csv ?? "—"}</span> },
+              { key: "errores", header: t("vf.errores"), cell: (row) => <span className="m">{submissionErrors(row)}</span> },
               {
                 key: "accion",
                 header: "",
                 cell: (row) =>
                   row.status === "transport_error" ? (
-                    <Button size="sm" variant="dark" onClick={() => void vf.retry(row)} disabled={!vf.canRetry(row)} reason={vf.canRetry(row) ? null : t("vf.reintentarMotivo")}>
+                    <Button size="sm" variant="dark" onClick={() => void vf.retryNow()} disabled={!vf.canRetryNow} reason={vf.canRetryNow ? null : t("vf.reintentarMotivo")}>
                       {t("envio.reintentar")}
                     </Button>
                   ) : null,
@@ -146,9 +154,13 @@ export function VerifactuSection(c: Ctx) {
               />}
             </dd>
             <dt>{t("vf.entorno")}</dt>
-            <dd><span className="bdr-chip bdr-chip--neu">{envLabel(m.endpointName)}</span></dd>
+            <dd><StatusChip status={sendingStatus(m.sendingEnvironment, m.sendingEnabled)} detail={m.sendingEnabled ? envLabel(m.sendingEndpoint) : t("envioEstado.apagado")} /></dd>
             <dt>{t("vf.cola")}</dt>
-            <dd><span className="bdr-chip bdr-chip--neu">— {t("vf.sinCola")}</span></dd>
+            <dd>
+              {vf.remision ? (
+                <StatusChip status={remisionStatus(vf.remision.pending, false)} detail={vf.remision.pending ? String(vf.remision.pending) : undefined} />
+              ) : <span className="bdr-chip bdr-chip--neu">— {t("vf.noDisponible")}</span>}
+            </dd>
             <dt>{t("vf.otros")}</dt>
             <dd><span className="bdr-chip bdr-chip--neu">— {t("vf.noDisponible")}</span></dd>
           </dl>

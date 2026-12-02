@@ -1,40 +1,146 @@
-//! Facturas: borradores, emisión con numeración reservada en transacción, listados y datos para PDF/XML.
+//! Facturas: borradores, emisión en una sola transacción (número, alta, registro y auditoría), listados y datos para PDF/XML.
 //!
 //! Observaciones (`notes`), vencimiento, cobros, origen recurrente y `price_pending` son
 //! operativos: se guardan y se listan, pero nunca entran en la huella ni en el XML. La única
 //! marca que cambia el XML es `is_recapitulative` (sin `FechaOperacion`, decisión D5).
 
 use super::*;
-use crate::domain::invoice::InvoiceDraftInput;
+use crate::domain::invoice::{InvoiceDraftInput, InvoiceIssueInput, IssuedInvoice};
+use crate::domain::tax::VatTreatment;
+use crate::services::verifactu;
 
 pub fn insert_invoice_draft(conn: &mut Connection, invoice: &Invoice) -> Result<(), String> {
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     insert_invoice(&tx, invoice, None)?;
     tx.commit().map_err(db_error)
 }
 
-/// Emisión sin borrador previo; la app usa `insert_issued_invoice_from_draft`.
-#[cfg(test)]
-pub fn insert_issued_invoice(
+/// Emite en UNA transacción: reserva del número, `NumSerieFactura` según la serie, huella,
+/// alta de la factura, registro fiscal y evento de auditoría. Si cualquier paso falla, el
+/// rollback devuelve el número a la secuencia: no quedan huecos ni filas huérfanas.
+/// `generated_at` es `FechaHoraHusoGenRegistro` (reloj del sistema, no lo manda el cliente).
+/// Con `draft_id`, consume el borrador (ver `consume_draft`) dentro de la misma transacción.
+/// Con `archive_dir` (carpeta de datos de la app) archiva el XML de alta y guarda su ruta en el
+/// registro (N4); `None` solo en tests que no miran el archivo.
+pub fn issue_invoice(
     conn: &mut Connection,
-    invoice: &Invoice,
-    fiscal_hash: &str,
-    previous_fiscal_hash: Option<&str>,
-    audit_event: &AuditEvent,
-) -> Result<(), String> {
-    insert_issued_invoice_from_draft(
-        conn,
+    mut input: InvoiceIssueInput,
+    draft_id: Option<&str>,
+    generated_at: &str,
+    archive_dir: Option<&std::path::Path>,
+) -> Result<IssuedInvoice, String> {
+    require_company(conn, &input.draft.company_id)?;
+    crate::domain::require("series", &input.draft.series)?;
+    // Valida el borrador antes de tocar la secuencia.
+    Invoice::draft(input.draft.clone())?;
+
+    // S2b: IMMEDIATE, el bloqueo de escritura se toma antes de leer número y eslabón previo.
+    let tx = write_tx(conn)?;
+    input.number = reserve_invoice_number_tx(
+        &tx,
+        &input.draft.company_id,
+        input.draft.fiscal_year,
+        &input.draft.series,
+    )?;
+    // Solo los tests fijan `previous_audit_hash`; la app lo lee aquí, ya con el bloqueo tomado.
+    let previous_audit_hash = match input.previous_audit_hash.take() {
+        Some(hash) => Some(hash),
+        None => latest_audit_hash(&tx)?,
+    };
+    let actor = input.actor.clone();
+    let mut invoice = Invoice::issue(input)?;
+    let number = invoice
+        .number
+        .ok_or_else(|| "issued invoice missing number".to_string())?;
+    let (separator, padding) = invoice_number_format(
+        &tx,
+        &invoice.company_id,
+        invoice.fiscal_year,
+        &invoice.series,
+    )?;
+    let num_serie = format_invoice_number(&invoice.series, &separator, padding, number);
+    invoice.num_serie = Some(num_serie.clone());
+    let issued_at = invoice
+        .issued_at
+        .clone()
+        .ok_or_else(|| "issued invoice missing issued_at".to_string())?;
+
+    let company_tax_id = company_tax_id(&tx, &invoice.company_id)?;
+    let head = latest_fiscal_record_head(&tx, &invoice.company_id)?;
+    verifactu::check_generated_at_after(
+        head.as_ref().map(|(_, previous)| previous.as_str()),
+        generated_at,
+    )?;
+    let previous_fiscal_hash = head.map(|(hash, _)| hash);
+    let rectification_reason_code = invoice
+        .rectification_reason_code
+        .as_ref()
+        .map(|value| value.as_str());
+    let invoice_type = verifactu::registro_alta_invoice_type_for_kind(
+        invoice.kind.as_str(),
+        rectification_reason_code,
+    )?;
+    let fiscal_hash = verifactu::IssuedAlta {
+        issuer_tax_id: &company_tax_id,
+        invoice_number: &num_serie,
+        issued_at: &issued_at,
+        generated_at,
+        tax_cents: invoice.totals.tax_cents,
+        total_cents: invoice.totals.total_cents,
+        invoice_type,
+        previous_hash: previous_fiscal_hash.as_deref(),
+    }
+    .hash()?;
+    let audit_event = AuditEvent::invoice_issued(
+        invoice.id.clone(),
+        actor,
+        fiscal_hash.clone(),
+        previous_audit_hash,
+    );
+    let audit_hash = audit_event.chain_hash();
+    let xml_archive = match archive_dir {
+        Some(dir) => Some(free_archive_path(
+            &tx,
+            &verifactu::archive_xml_path(
+                dir,
+                invoice.fiscal_year,
+                &company_tax_id,
+                &num_serie,
+                "Alta",
+            ),
+        )?),
+        None => None,
+    };
+
+    let result = insert_issued_invoice_tx(
+        &tx,
+        &invoice,
+        generated_at,
+        &fiscal_hash,
+        previous_fiscal_hash.as_deref(),
+        &audit_event,
+        draft_id,
+        xml_archive.as_deref(),
+    )
+    .and_then(|()| tx.commit().map_err(db_error));
+    if let Err(err) = result {
+        // Rollback: el XML archivado de una emisión que no existe no debe quedar.
+        if let Some(path) = &xml_archive {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err(err);
+    }
+    Ok(IssuedInvoice {
         invoice,
         fiscal_hash,
-        previous_fiscal_hash,
-        audit_event,
-        None,
-    )
+        audit_hash,
+    })
 }
 
-/// Emite como `insert_issued_invoice`. Con `draft_id`, en la misma transacción pasa a la factura
-/// emitida los albaranes y periodos recurrentes del borrador y borra el borrador: así no puede
-/// emitirse dos veces ni facturar dos veces los mismos albaranes.
+/// Solo tests: guarda una emitida ya calculada como las históricas (`{serie}-{n}` y registro
+/// generado a la hora de expedición) y, con `draft_id`, consume ese borrador. La app emite con
+/// `issue_invoice`.
+#[cfg(test)]
 pub fn insert_issued_invoice_from_draft(
     conn: &mut Connection,
     invoice: &Invoice,
@@ -43,8 +149,68 @@ pub fn insert_issued_invoice_from_draft(
     audit_event: &AuditEvent,
     draft_id: Option<&str>,
 ) -> Result<(), String> {
-    let audit_hash = audit_event.chain_hash();
-    let tx = conn.transaction().map_err(db_error)?;
+    let mut invoice = invoice.clone();
+    if invoice.num_serie.is_none() {
+        invoice.num_serie = invoice.number.map(|number| {
+            format_invoice_number(
+                &invoice.series,
+                crate::domain::company::DEFAULT_NUMBER_SEPARATOR,
+                crate::domain::company::DEFAULT_NUMBER_PADDING,
+                number,
+            )
+        });
+    }
+    let generated_at = invoice
+        .issued_at
+        .clone()
+        .ok_or_else(|| "issued invoice missing issued_at".to_string())?;
+    let tx = write_tx(conn)?;
+    insert_issued_invoice_tx(
+        &tx,
+        &invoice,
+        &generated_at,
+        fiscal_hash,
+        previous_fiscal_hash,
+        audit_event,
+        draft_id,
+        None,
+    )?;
+    tx.commit().map_err(db_error)
+}
+
+/// N4: copia en la factura los datos de emisor y destinatario que aparecen en ella
+/// (RD 1619/2012 art. 6.1 c-e). Misma sentencia que la migración 016 para las antiguas.
+const SNAPSHOT_PARTIES_SQL: &str = "UPDATE invoices SET
+  (issuer_legal_name, issuer_tax_id, issuer_address, issuer_postal_code, issuer_municipality, issuer_province) =
+    (SELECT c.legal_name, c.tax_id, c.address, c.postal_code, c.municipality, c.province
+     FROM companies c WHERE c.id = invoices.company_id),
+  (recipient_name, recipient_tax_id, recipient_address, recipient_postal_code, recipient_municipality,
+   recipient_province, recipient_country_code, recipient_id_type) =
+    (SELECT cu.display_name, cu.tax_id, cu.address, cu.postal_code, cu.municipality, cu.province,
+            cu.country_code, cu.id_type
+     FROM customers cu WHERE cu.id = invoices.customer_id)
+WHERE id = ?1";
+
+/// Alta, registro fiscal `Alta` y auditoría dentro de la transacción del llamador.
+/// Con `draft_id` pasa a la emitida los albaranes y periodos recurrentes del borrador y lo borra:
+/// así no puede emitirse dos veces ni facturar dos veces los mismos albaranes.
+/// Con `xml_archive` escribe ahí el XML de alta (el mismo que da la exportación) antes de
+/// insertar el registro con esa ruta: `fiscal_records` es solo-añadir, no admite UPDATE.
+// Un argumento por dato del alta; agruparlos solo movería el problema.
+#[allow(clippy::too_many_arguments)]
+fn insert_issued_invoice_tx(
+    tx: &Transaction<'_>,
+    invoice: &Invoice,
+    generated_at: &str,
+    fiscal_hash: &str,
+    previous_fiscal_hash: Option<&str>,
+    audit_event: &AuditEvent,
+    draft_id: Option<&str>,
+    xml_archive: Option<&std::path::Path>,
+) -> Result<(), String> {
+    if invoice.num_serie.is_none() {
+        return Err("issued invoice missing num_serie".to_string());
+    }
     if let Some(source_invoice_id) = &invoice.rectifies_invoice_id {
         let updated = tx
             .execute(
@@ -57,45 +223,52 @@ pub fn insert_issued_invoice_from_draft(
             return Err("rectifying invoice source must be issued in the same company".to_string());
         }
     }
-    insert_invoice(&tx, invoice, Some(fiscal_hash))?;
+    insert_invoice(tx, invoice, Some(fiscal_hash))?;
+    tx.execute(SNAPSHOT_PARTIES_SQL, params![invoice.id])
+        .map_err(db_error)?;
+    // Antes de `consume_draft`: el evento lleva como eslabón previo el último hash leído al
+    // empezar, y consumir el borrador añade eventos propios (albaranes facturados).
+    insert_audit_event(tx, audit_event)?;
+    // Antes del XML: el borrador aporta la marca de recapitulativa, que cambia `FechaOperacion`.
+    if let Some(draft_id) = draft_id {
+        consume_draft(tx, draft_id, invoice)?;
+    }
+    let xml_path = match xml_archive {
+        Some(path) => {
+            let mut data = invoice_pdf_data(tx, &invoice.id)?;
+            // El registro aún no está insertado: su hora es la de esta emisión.
+            data.record_generated_at = Some(generated_at.to_string());
+            // Mismo enlace que `verifactu_xml_draft_export`: registro anterior o, sin él, la emitida previa.
+            let previous = match previous_fiscal_hash {
+                Some(hash) => fiscal_record_link_by_hash(tx, hash)?,
+                None => None,
+            };
+            let previous = match previous {
+                Some(link) => Some(link),
+                None => previous_issued_invoice_link(tx, &invoice.id)?,
+            };
+            let xml = verifactu::build_verifactu_xml_draft(&data, previous.as_ref())?;
+            verifactu::write_archive_xml(path, &xml)?;
+            Some(archived_path_to_store(tx, path))
+        }
+        None => None,
+    };
     insert_fiscal_record_tx(
-        &tx,
+        tx,
         &FiscalRecordInput {
             id: uuid::Uuid::new_v4().to_string(),
             company_id: invoice.company_id.clone(),
             invoice_id: invoice.id.clone(),
             record_type: "Alta".to_string(),
-            generated_at: invoice
-                .issued_at
-                .clone()
-                .ok_or_else(|| "issued invoice missing issued_at".to_string())?,
+            generated_at: generated_at.to_string(),
             fiscal_hash: fiscal_hash.to_string(),
             previous_fiscal_hash: previous_fiscal_hash.map(str::to_string),
-            xml_path: None,
+            xml_path,
             status: "created".to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
         },
     )?;
-    tx.execute(
-        "INSERT INTO audit_events (id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            audit_event.id,
-            audit_event.entity_type,
-            audit_event.entity_id,
-            audit_event.action,
-            audit_event.actor,
-            audit_event.occurred_at,
-            audit_event.payload_hash,
-            audit_event.previous_hash,
-            audit_hash,
-        ],
-    )
-    .map_err(db_error)?;
-    if let Some(draft_id) = draft_id {
-        consume_draft(&tx, draft_id, invoice)?;
-    }
-    tx.commit().map_err(db_error)
+    Ok(())
 }
 
 fn consume_draft(tx: &Connection, draft_id: &str, issued: &Invoice) -> Result<(), String> {
@@ -185,29 +358,26 @@ pub fn update_invoice_draft(
     draft_id: &str,
     input: InvoiceDraftInput,
 ) -> Result<Invoice, String> {
-    let tx = conn.transaction().map_err(db_error)?;
-    let (status, company_id, created_at): (String, String, String) = tx
-        .query_row(
-            "SELECT status, company_id, created_at FROM invoices WHERE id = ?1",
-            params![draft_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(db_error)?
-        .ok_or_else(|| "not_found".to_string())?;
-    if status != "Draft" {
+    let tx = write_tx(conn)?;
+    let (status, company_id, created_at): (String, String, String) = query_opt(
+        &tx,
+        "SELECT status, company_id, created_at FROM invoices WHERE id = ?1",
+        params![draft_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?
+    .ok_or_else(|| "not_found".to_string())?;
+    if status != DRAFT {
         return Err("not_draft".to_string());
     }
     if company_id != input.company_id {
         return Err("validation_error:company_id".to_string());
     }
-    let previous: Vec<bool> = tx
-        .prepare("SELECT price_pending FROM invoice_lines WHERE invoice_id = ?1 ORDER BY position")
-        .map_err(db_error)?
-        .query_map(params![draft_id], |row| row.get(0))
-        .map_err(db_error)?
-        .collect::<Result<_, _>>()
-        .map_err(db_error)?;
+    let previous: Vec<bool> = query_all(
+        &tx,
+        "SELECT price_pending FROM invoice_lines WHERE invoice_id = ?1 ORDER BY position",
+        params![draft_id],
+        |row| row.get(0),
+    )?;
     let mut input = input;
     for (index, line) in input.lines.iter_mut().enumerate() {
         if line.price_pending.is_none() {
@@ -231,16 +401,16 @@ pub fn update_invoice_draft(
             invoice.customer_id,
             invoice.fiscal_year,
             invoice.series,
-            format!("{:?}", invoice.kind),
+            invoice.kind.as_str(),
             invoice.rectifies_invoice_id,
             invoice
                 .rectification_reason_code
                 .as_ref()
-                .map(|value| format!("{:?}", value)),
+                .map(|value| value.as_str()),
             invoice
                 .rectification_method
                 .as_ref()
-                .map(|value| format!("{:?}", value)),
+                .map(|value| value.as_str()),
             invoice.totals.taxable_base_cents,
             invoice.totals.tax_cents,
             invoice.totals.withholding_cents,
@@ -249,23 +419,7 @@ pub fn update_invoice_draft(
         ],
     )
     .map_err(db_error)?;
-    for table in ["invoice_territory_flags", "invoice_lines"] {
-        tx.execute(
-            &format!("DELETE FROM {table} WHERE invoice_id = ?1"),
-            params![draft_id],
-        )
-        .map_err(db_error)?;
-    }
-    for (position, line) in invoice.lines.iter().enumerate() {
-        insert_line(&tx, &invoice.id, position as i64 + 1, line)?;
-    }
-    for flag in &invoice.territory_flags {
-        tx.execute(
-            "INSERT INTO invoice_territory_flags (invoice_id, flag) VALUES (?1, ?2)",
-            params![invoice.id, format!("{:?}", flag)],
-        )
-        .map_err(db_error)?;
-    }
+    replace_lines_and_flags(&tx, &invoice)?;
     let payload = serde_json::to_string(&invoice).map_err(|err| err.to_string())?;
     operational_audit(&tx, "invoice", draft_id, "invoice_draft_updated", &payload)?;
     tx.commit().map_err(db_error)?;
@@ -278,31 +432,14 @@ pub fn next_invoice_number_preview(
     fiscal_year: i32,
     series: &str,
 ) -> Result<i64, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT next_number FROM invoice_sequences
          WHERE company_id = ?1 AND fiscal_year = ?2 AND series = ?3",
         params![company_id, fiscal_year, series],
         |row| row.get(0),
     )
-    .optional()
-    .map_err(db_error)
     .map(|value| value.unwrap_or(1))
-}
-
-pub fn reserve_invoice_number(
-    conn: &mut Connection,
-    company_id: &str,
-    fiscal_year: i32,
-    series: &str,
-) -> Result<i64, String> {
-    require_company(conn, company_id)?;
-    if series.trim().is_empty() {
-        return Err("series is required".to_string());
-    }
-    let tx = conn.transaction().map_err(db_error)?;
-    let next = reserve_invoice_number_tx(&tx, company_id, fiscal_year, series)?;
-    tx.commit().map_err(db_error)?;
-    Ok(next)
 }
 
 pub(super) fn max_invoice_number(
@@ -345,6 +482,8 @@ pub struct InvoiceSummary {
     /// Plantilla y periodo si la factura salió de una recurrente («Recurrente · <plantilla> · <periodo>»).
     pub recurring_label: Option<String>,
     pub recurring_period_key: Option<String>,
+    /// `NumSerieFactura` guardado al emitir; `None` en borradores.
+    pub num_serie: Option<String>,
 }
 
 /// Columnas operativas comunes a listado y ficha (alias `i` = `invoices`).
@@ -353,6 +492,36 @@ const OPERATIONAL_COLUMNS: &str = "i.due_date,
     (SELECT t.label FROM recurring_runs r JOIN recurring_invoices t ON t.id = r.recurring_id
      WHERE r.invoice_id = i.id LIMIT 1),
     (SELECT r.period_key FROM recurring_runs r WHERE r.invoice_id = i.id LIMIT 1)";
+
+/// Lo que sale de `OPERATIONAL_COLUMNS` más el estado de cobro calculado con el total.
+struct Operational {
+    due_date: Option<String>,
+    paid_cents: i64,
+    payment_status: String,
+    recurring_label: Option<String>,
+    recurring_period_key: Option<String>,
+}
+
+impl Operational {
+    /// `first` es la posición de `i.due_date` en el SELECT.
+    fn from_row(
+        row: &rusqlite::Row<'_>,
+        first: usize,
+        total_cents: i64,
+        today: &str,
+    ) -> rusqlite::Result<Self> {
+        let due_date: Option<String> = row.get(first)?;
+        let paid_cents: i64 = row.get(first + 1)?;
+        Ok(Self {
+            payment_status: payment_status(total_cents, paid_cents, due_date.as_deref(), today)
+                .to_string(),
+            due_date,
+            paid_cents,
+            recurring_label: row.get(first + 2)?,
+            recurring_period_key: row.get(first + 3)?,
+        })
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InvoiceListFilters {
@@ -369,7 +538,10 @@ impl InvoiceListFilters {
     fn normalized(self) -> Result<Self, String> {
         let status = clean_optional(self.status);
         if let Some(value) = &status {
-            if !matches!(value.as_str(), "Draft" | "Issued" | "Void" | "Rectified") {
+            if !matches!(
+                value.as_str(),
+                DRAFT | ISSUED | VOID_PENDING | VOID_REJECTED | VOID | RECTIFIED
+            ) {
                 return Err(format!("unsupported invoice status: {value}"));
             }
         }
@@ -391,15 +563,12 @@ impl InvoiceListFilters {
     }
 }
 
-pub fn list_invoices(conn: &Connection) -> Result<Vec<InvoiceSummary>, String> {
-    list_invoices_filtered(conn, InvoiceListFilters::default())
-}
-
+/// Todas las facturas que cumplen los filtros (todas las páginas).
 pub fn list_invoices_filtered(
     conn: &Connection,
     filters: InvoiceListFilters,
 ) -> Result<Vec<InvoiceSummary>, String> {
-    list_invoices_filtered_paginated(conn, filters, ListPagination::default())
+    collect_all_pages(|page| list_invoices_filtered_paginated(conn, filters.clone(), page))
 }
 
 pub fn list_invoices_filtered_paginated(
@@ -414,11 +583,12 @@ pub fn list_invoices_filtered_paginated(
         .as_ref()
         .map(|value| format!("%{}%", value.to_ascii_lowercase()));
     let today = today_iso();
-    let mut stmt = conn
-        .prepare(&format!(
+    query_all(
+        conn,
+        &format!(
             "SELECT i.id, i.company_id, i.customer_id, i.fiscal_year, i.series, i.number, i.kind, i.status,
                     i.rectifies_invoice_id, i.rectification_reason_code, i.rectification_method,
-                    i.total_cents, i.fiscal_hash, i.created_at, i.issued_at, {OPERATIONAL_COLUMNS}
+                    i.total_cents, i.fiscal_hash, i.created_at, i.issued_at, {OPERATIONAL_COLUMNS}, i.num_serie
              FROM invoices i
              JOIN companies c ON c.id = i.company_id
              JOIN customers cu ON cu.id = i.customer_id
@@ -432,67 +602,57 @@ pub fn list_invoices_filtered_paginated(
                  ?7 IS NULL
                  OR lower(i.series) LIKE ?7
                  OR lower(COALESCE(CAST(i.number AS TEXT), 'bor')) LIKE ?7
+                 OR lower(COALESCE(i.num_serie, '')) LIKE ?7
                  OR lower(i.kind) LIKE ?7
                  OR lower(i.status) LIKE ?7
                  OR lower(COALESCE(i.fiscal_hash, '')) LIKE ?7
-                 OR lower(c.legal_name) LIKE ?7
-                 OR lower(c.tax_id) LIKE ?7
-                 OR lower(cu.display_name) LIKE ?7
-                 OR lower(cu.tax_id) LIKE ?7
+                 OR lower(COALESCE(i.issuer_legal_name, c.legal_name)) LIKE ?7
+                 OR lower(COALESCE(i.issuer_tax_id, c.tax_id)) LIKE ?7
+                 OR lower(COALESCE(i.recipient_name, cu.display_name)) LIKE ?7
+                 OR lower(COALESCE(i.recipient_tax_id, cu.tax_id)) LIKE ?7
                )
              ORDER BY i.created_at DESC
              LIMIT ?8 OFFSET ?9"
-        ))
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(
-            params![
-                filters.company_id,
-                filters.customer_id,
-                filters.fiscal_year,
-                filters.series,
-                filters.status,
-                filters.kind,
-                search,
-                pagination.limit(),
-                pagination.offset(),
-            ],
-            |row| {
-                let total_cents: i64 = row.get(11)?;
-                let due_date: Option<String> = row.get(15)?;
-                let paid_cents: i64 = row.get(16)?;
-                Ok(InvoiceSummary {
-                    id: row.get(0)?,
-                    company_id: row.get(1)?,
-                    customer_id: row.get(2)?,
-                    fiscal_year: row.get(3)?,
-                    series: row.get(4)?,
-                    number: row.get(5)?,
-                    kind: row.get(6)?,
-                    status: row.get(7)?,
-                    rectifies_invoice_id: row.get(8)?,
-                    rectification_reason_code: row.get(9)?,
-                    rectification_method: row.get(10)?,
-                    total_cents,
-                    fiscal_hash: row.get(12)?,
-                    created_at: row.get(13)?,
-                    issued_at: row.get(14)?,
-                    payment_status: payment_status(
-                        total_cents,
-                        paid_cents,
-                        due_date.as_deref(),
-                        &today,
-                    )
-                    .to_string(),
-                    due_date,
-                    paid_cents,
-                    recurring_label: row.get(17)?,
-                    recurring_period_key: row.get(18)?,
-                })
-            },
-        )
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        ),
+        params![
+            filters.company_id,
+            filters.customer_id,
+            filters.fiscal_year,
+            filters.series,
+            filters.status,
+            filters.kind,
+            search,
+            pagination.limit(),
+            pagination.offset(),
+        ],
+        |row| {
+            let total_cents: i64 = row.get(11)?;
+            let ops = Operational::from_row(row, 15, total_cents, &today)?;
+            Ok(InvoiceSummary {
+                id: row.get(0)?,
+                company_id: row.get(1)?,
+                customer_id: row.get(2)?,
+                fiscal_year: row.get(3)?,
+                series: row.get(4)?,
+                number: row.get(5)?,
+                kind: row.get(6)?,
+                status: row.get(7)?,
+                rectifies_invoice_id: row.get(8)?,
+                rectification_reason_code: row.get(9)?,
+                rectification_method: row.get(10)?,
+                total_cents,
+                fiscal_hash: row.get(12)?,
+                created_at: row.get(13)?,
+                issued_at: row.get(14)?,
+                due_date: ops.due_date,
+                paid_cents: ops.paid_cents,
+                payment_status: ops.payment_status,
+                recurring_label: ops.recurring_label,
+                recurring_period_key: ops.recurring_period_key,
+                num_serie: row.get(19)?,
+            })
+        },
+    )
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -507,6 +667,30 @@ pub struct InvoicePdfLine {
     pub withholding_rate_basis_points: i64,
     pub withholding_cents: i64,
     pub price_pending: bool,
+    /// Calificación L9/L10 (`S1` en las líneas anteriores a N3).
+    pub vat_treatment: VatTreatment,
+    pub surcharge_rate_basis_points: i64,
+    pub surcharge_cents: i64,
+}
+
+impl From<InvoiceLine> for InvoicePdfLine {
+    fn from(line: InvoiceLine) -> Self {
+        Self {
+            description: line.description,
+            quantity: line.quantity,
+            unit_price_cents: line.unit_price_cents,
+            discount_rate_basis_points: line.discount_rate_basis_points.into(),
+            taxable_base_cents: line.taxable_base_cents,
+            tax_rate_basis_points: line.tax_rate_basis_points.into(),
+            tax_cents: line.tax_cents,
+            withholding_rate_basis_points: line.withholding_rate_basis_points.into(),
+            withholding_cents: line.withholding_cents,
+            price_pending: line.price_pending,
+            vat_treatment: line.vat_treatment,
+            surcharge_rate_basis_points: line.surcharge_rate_basis_points.into(),
+            surcharge_cents: line.surcharge_cents,
+        }
+    }
 }
 
 /// Ficha de factura (`invoice_get`), PDF y XML. Los campos tras `rectified_invoice` son
@@ -519,6 +703,11 @@ pub struct InvoicePdfData {
     pub company_tax_id: String,
     pub customer_display_name: String,
     pub customer_tax_id: String,
+    /// País del cliente (ISO 3166-1 alfa-2) y clave L7 de `IDOtro`; sin clave: `NIF`.
+    pub customer_country_code: String,
+    pub customer_id_type: Option<String>,
+    /// `IndicadorMultiplesOT`: la base tiene más de una empresa (obligado tributario).
+    pub multiple_ot: bool,
     pub fiscal_year: i32,
     pub series: String,
     pub number: Option<i64>,
@@ -532,6 +721,10 @@ pub struct InvoicePdfData {
     pub total_cents: i64,
     pub fiscal_hash: Option<String>,
     pub issued_at: Option<String>,
+    /// `NumSerieFactura` guardado al emitir.
+    pub num_serie: Option<String>,
+    /// `FechaHoraHusoGenRegistro` del registro de alta (reloj del sistema al emitir).
+    pub record_generated_at: Option<String>,
     pub lines: Vec<InvoicePdfLine>,
     pub rectified_invoice: Option<RectifiedInvoiceLink>,
     pub withholding_cents: i64,
@@ -549,8 +742,8 @@ pub struct InvoicePdfData {
 
 impl InvoicePdfData {
     pub fn title(&self) -> String {
-        match self.number {
-            Some(number) => format!("Factura {}-{} / {}", self.series, number, self.fiscal_year),
+        match &self.num_serie {
+            Some(num_serie) => format!("Factura {num_serie}"),
             None => format!("Borrador {} / {}", self.series, self.fiscal_year),
         }
     }
@@ -560,13 +753,24 @@ pub fn invoice_pdf_data(conn: &Connection, invoice_id: &str) -> Result<InvoicePd
     let today = today_iso();
     let mut invoice = conn
         .query_row(
-            &format!("SELECT i.id, i.company_id, c.legal_name, c.tax_id, cu.display_name, cu.tax_id, i.fiscal_year, i.series, i.number, i.kind, i.status,
+            // N4: emisor y destinatario de la instantánea si la factura está emitida; en vivo si es borrador.
+            &format!("SELECT i.id, i.company_id, COALESCE(i.issuer_legal_name, c.legal_name), COALESCE(i.issuer_tax_id, c.tax_id),
+                    COALESCE(i.recipient_name, cu.display_name), COALESCE(i.recipient_tax_id, cu.tax_id),
+                    i.fiscal_year, i.series, i.number, i.kind, i.status,
                     i.rectifies_invoice_id, i.rectification_reason_code, i.rectification_method,
                     i.taxable_base_cents, i.tax_cents, i.total_cents, i.fiscal_hash, i.issued_at,
                     {OPERATIONAL_COLUMNS},
                     i.withholding_cents, i.notes, i.is_recapitulative, c.logo_path,
-                    c.address, c.postal_code, c.municipality, c.province,
-                    cu.address, cu.postal_code, cu.municipality, cu.province
+                    COALESCE(i.issuer_address, c.address), COALESCE(i.issuer_postal_code, c.postal_code),
+                    COALESCE(i.issuer_municipality, c.municipality), COALESCE(i.issuer_province, c.province),
+                    COALESCE(i.recipient_address, cu.address), COALESCE(i.recipient_postal_code, cu.postal_code),
+                    COALESCE(i.recipient_municipality, cu.municipality), COALESCE(i.recipient_province, cu.province),
+                    i.num_serie,
+                    (SELECT fr.generated_at FROM fiscal_records fr
+                     WHERE fr.invoice_id = i.id AND fr.record_type = 'Alta' LIMIT 1),
+                    COALESCE(i.recipient_country_code, cu.country_code),
+                    CASE WHEN i.recipient_name IS NULL THEN cu.id_type ELSE i.recipient_id_type END,
+                    (SELECT COUNT(*) FROM companies) > 1
              FROM invoices i
              JOIN companies c ON c.id = i.company_id
              JOIN customers cu ON cu.id = i.customer_id
@@ -574,16 +778,7 @@ pub fn invoice_pdf_data(conn: &Connection, invoice_id: &str) -> Result<InvoicePd
             params![invoice_id],
             |row| {
                 let total_cents: i64 = row.get(16)?;
-                let due_date: Option<String> = row.get(19)?;
-                let paid_cents: i64 = row.get(20)?;
-                let address = |first: usize| -> rusqlite::Result<String> {
-                    Ok(postal_address(
-                        &row.get::<_, String>(first)?,
-                        &row.get::<_, String>(first + 1)?,
-                        &row.get::<_, String>(first + 2)?,
-                        &row.get::<_, String>(first + 3)?,
-                    ))
-                };
+                let ops = Operational::from_row(row, 19, total_cents, &today)?;
                 Ok(InvoicePdfData {
                     id: row.get(0)?,
                     company_id: row.get(1)?,
@@ -606,52 +801,31 @@ pub fn invoice_pdf_data(conn: &Connection, invoice_id: &str) -> Result<InvoicePd
                     issued_at: row.get(18)?,
                     lines: Vec::new(),
                     rectified_invoice: None,
-                    payment_status: payment_status(
-                        total_cents,
-                        paid_cents,
-                        due_date.as_deref(),
-                        &today,
-                    )
-                    .to_string(),
-                    due_date,
-                    paid_cents,
-                    recurring_label: row.get(21)?,
-                    recurring_period_key: row.get(22)?,
+                    due_date: ops.due_date,
+                    paid_cents: ops.paid_cents,
+                    payment_status: ops.payment_status,
+                    recurring_label: ops.recurring_label,
+                    recurring_period_key: ops.recurring_period_key,
                     withholding_cents: row.get(23)?,
                     notes: row.get(24)?,
                     is_recapitulative: row.get(25)?,
                     company_logo_path: row.get(26)?,
-                    company_address: address(27)?,
-                    customer_address: address(31)?,
+                    company_address: address_at(row, 27)?,
+                    customer_address: address_at(row, 31)?,
+                    num_serie: row.get(35)?,
+                    record_generated_at: row.get(36)?,
+                    customer_country_code: row.get(37)?,
+                    customer_id_type: row.get(38)?,
+                    multiple_ot: row.get(39)?,
                 })
             },
         )
         .map_err(db_error)?;
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT description, quantity, unit_price_cents, discount_rate_basis_points, taxable_base_cents, tax_rate_basis_points, tax_cents,
-                    withholding_rate_basis_points, withholding_cents, price_pending
-             FROM invoice_lines WHERE invoice_id = ?1 ORDER BY position ASC",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(params![invoice_id], |row| {
-            Ok(InvoicePdfLine {
-                description: row.get(0)?,
-                quantity: row.get(1)?,
-                unit_price_cents: row.get(2)?,
-                discount_rate_basis_points: row.get(3)?,
-                taxable_base_cents: row.get(4)?,
-                tax_rate_basis_points: row.get(5)?,
-                tax_cents: row.get(6)?,
-                withholding_rate_basis_points: row.get(7)?,
-                withholding_cents: row.get(8)?,
-                price_pending: row.get(9)?,
-            })
-        })
-        .map_err(db_error)?;
-    invoice.lines = rows.collect::<Result<Vec<_>, _>>().map_err(db_error)?;
+    invoice.lines = invoice_lines(conn, invoice_id)?
+        .into_iter()
+        .map(InvoicePdfLine::from)
+        .collect();
     if let Some(source_invoice_id) = &invoice.rectifies_invoice_id {
         invoice.rectified_invoice = Some(rectified_invoice_link(conn, source_invoice_id)?);
     }
@@ -677,7 +851,18 @@ fn postal_address(street: &str, postal_code: &str, municipality: &str, province:
     out
 }
 
+/// `postal_address` de las cuatro columnas (calle, CP, municipio, provincia) desde `first`.
+fn address_at(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<String> {
+    Ok(postal_address(
+        &row.get::<_, String>(first)?,
+        &row.get::<_, String>(first + 1)?,
+        &row.get::<_, String>(first + 2)?,
+        &row.get::<_, String>(first + 3)?,
+    ))
+}
+
 /// Emisor y cliente para la cabecera del PDF (facturas y documentos comerciales).
+#[derive(Debug, Clone)]
 pub struct PartyDetails {
     pub company_legal_name: String,
     pub company_tax_id: String,
@@ -699,22 +884,14 @@ pub fn party_details(
          FROM companies c, customers cu WHERE c.id = ?1 AND cu.id = ?2",
         params![company_id, customer_id],
         |row| {
-            let address = |first: usize| -> rusqlite::Result<String> {
-                Ok(postal_address(
-                    &row.get::<_, String>(first)?,
-                    &row.get::<_, String>(first + 1)?,
-                    &row.get::<_, String>(first + 2)?,
-                    &row.get::<_, String>(first + 3)?,
-                ))
-            };
             Ok(PartyDetails {
                 company_legal_name: row.get(0)?,
                 company_tax_id: row.get(1)?,
-                company_address: address(2)?,
+                company_address: address_at(row, 2)?,
                 company_logo_path: row.get(6)?,
                 customer_display_name: row.get(7)?,
                 customer_tax_id: row.get(8)?,
-                customer_address: address(9)?,
+                customer_address: address_at(row, 9)?,
             })
         },
     )
@@ -735,7 +912,7 @@ pub struct InvoiceDetail {
     pub void_reason: Option<String>,
 }
 
-/// Enum guardado con `format!("{:?}")` → valor serde (mismo nombre de variante).
+/// Enum guardado con su `as_str` → valor serde (mismo nombre de variante).
 fn stored_enum<T: serde::de::DeserializeOwned>(value: String) -> rusqlite::Result<T> {
     serde_json::from_value(serde_json::Value::String(value)).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
@@ -744,21 +921,20 @@ fn stored_enum<T: serde::de::DeserializeOwned>(value: String) -> rusqlite::Resul
 
 pub fn get_invoice_detail(conn: &Connection, invoice_id: &str) -> Result<InvoiceDetail, String> {
     let today = today_iso();
-    let mut detail = conn
-        .query_row(
-            &format!(
-                "SELECT i.id, i.company_id, i.customer_id, i.fiscal_year, i.series, i.number, i.kind, i.status,
-                        i.rectifies_invoice_id, i.rectification_reason_code, i.rectification_method,
-                        i.taxable_base_cents, i.tax_cents, i.withholding_cents, i.total_cents,
-                        i.created_at, i.issued_at, i.notes, i.is_recapitulative, i.void_reason,
-                        {OPERATIONAL_COLUMNS}
-                 FROM invoices i WHERE i.id = ?1"
-            ),
-            params![invoice_id],
-            |row| {
+    let mut detail = query_opt(
+        conn,
+        &format!(
+            "SELECT i.id, i.company_id, i.customer_id, i.fiscal_year, i.series, i.number, i.kind, i.status,
+                    i.rectifies_invoice_id, i.rectification_reason_code, i.rectification_method,
+                    i.taxable_base_cents, i.tax_cents, i.withholding_cents, i.total_cents,
+                    i.created_at, i.issued_at, i.notes, i.is_recapitulative, i.void_reason,
+                    {OPERATIONAL_COLUMNS}, i.num_serie
+             FROM invoices i WHERE i.id = ?1"
+        ),
+        params![invoice_id],
+        |row| {
                 let total_cents: i64 = row.get(14)?;
-                let due_date: Option<String> = row.get(20)?;
-                let paid_cents: i64 = row.get(21)?;
+                let ops = Operational::from_row(row, 20, total_cents, &today)?;
                 Ok(InvoiceDetail {
                     invoice: Invoice {
                         id: row.get(0)?,
@@ -767,6 +943,7 @@ pub fn get_invoice_detail(conn: &Connection, invoice_id: &str) -> Result<Invoice
                         fiscal_year: row.get(3)?,
                         series: row.get(4)?,
                         number: row.get(5)?,
+                        num_serie: row.get(24)?,
                         kind: stored_enum(row.get(6)?)?,
                         status: stored_enum(row.get(7)?)?,
                         territory_flags: Vec::new(),
@@ -792,38 +969,35 @@ pub fn get_invoice_detail(conn: &Connection, invoice_id: &str) -> Result<Invoice
                     },
                     is_recapitulative: row.get(18)?,
                     void_reason: row.get(19)?,
-                    payment_status: payment_status(
-                        total_cents,
-                        paid_cents,
-                        due_date.as_deref(),
-                        &today,
-                    )
-                    .to_string(),
-                    due_date,
-                    paid_cents,
-                    recurring_label: row.get(22)?,
-                    recurring_period_key: row.get(23)?,
+                    due_date: ops.due_date,
+                    paid_cents: ops.paid_cents,
+                    payment_status: ops.payment_status,
+                    recurring_label: ops.recurring_label,
+                    recurring_period_key: ops.recurring_period_key,
                 })
             },
-        )
-        .optional()
-        .map_err(db_error)?
-        .ok_or_else(|| "not_found".to_string())?;
-    detail.invoice.territory_flags = conn
-        .prepare("SELECT flag FROM invoice_territory_flags WHERE invoice_id = ?1 ORDER BY rowid")
-        .map_err(db_error)?
-        .query_map(params![invoice_id], |row| stored_enum(row.get(0)?))
-        .map_err(db_error)?
-        .collect::<Result<_, _>>()
-        .map_err(db_error)?;
-    detail.invoice.lines = conn
-        .prepare(
-            "SELECT id, description, quantity, unit_price_cents, discount_rate_basis_points, taxable_base_cents,
-                    tax_rate_basis_points, tax_cents, withholding_rate_basis_points, withholding_cents, price_pending
-             FROM invoice_lines WHERE invoice_id = ?1 ORDER BY position",
-        )
-        .map_err(db_error)?
-        .query_map(params![invoice_id], |row| {
+    )?
+    .ok_or_else(|| "not_found".to_string())?;
+    detail.invoice.territory_flags = query_all(
+        conn,
+        "SELECT flag FROM invoice_territory_flags WHERE invoice_id = ?1 ORDER BY rowid",
+        params![invoice_id],
+        |row| stored_enum(row.get(0)?),
+    )?;
+    detail.invoice.lines = invoice_lines(conn, invoice_id)?;
+    Ok(detail)
+}
+
+/// Líneas guardadas de una factura, en orden; única lectura de `invoice_lines` a `InvoiceLine`.
+fn invoice_lines(conn: &Connection, invoice_id: &str) -> Result<Vec<InvoiceLine>, String> {
+    query_all(
+        conn,
+        "SELECT id, description, quantity, unit_price_cents, discount_rate_basis_points, taxable_base_cents,
+                tax_rate_basis_points, tax_cents, withholding_rate_basis_points, withholding_cents, price_pending,
+                vat_treatment, surcharge_rate_basis_points, surcharge_cents
+         FROM invoice_lines WHERE invoice_id = ?1 ORDER BY position",
+        params![invoice_id],
+        |row| {
             Ok(InvoiceLine {
                 id: row.get(0)?,
                 description: row.get(1)?,
@@ -836,12 +1010,12 @@ pub fn get_invoice_detail(conn: &Connection, invoice_id: &str) -> Result<Invoice
                 withholding_rate_basis_points: row.get(8)?,
                 withholding_cents: row.get(9)?,
                 price_pending: row.get(10)?,
+                vat_treatment: vat_treatment_column(row, 11)?,
+                surcharge_rate_basis_points: row.get(12)?,
+                surcharge_cents: row.get(13)?,
             })
-        })
-        .map_err(db_error)?
-        .collect::<Result<_, _>>()
-        .map_err(db_error)?;
-    Ok(detail)
+        },
+    )
 }
 
 pub(super) fn insert_invoice(
@@ -849,9 +1023,10 @@ pub(super) fn insert_invoice(
     invoice: &Invoice,
     fiscal_hash: Option<&str>,
 ) -> Result<(), String> {
+    // Los enums se guardan con `as_str`, que coincide con su nombre serde (lo lee `stored_enum`).
     tx.execute(
-        "INSERT INTO invoices (id, company_id, customer_id, fiscal_year, series, number, kind, status, rectifies_invoice_id, rectification_reason_code, rectification_method, taxable_base_cents, tax_cents, withholding_cents, total_cents, fiscal_hash, created_at, issued_at, notes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        "INSERT INTO invoices (id, company_id, customer_id, fiscal_year, series, number, kind, status, rectifies_invoice_id, rectification_reason_code, rectification_method, taxable_base_cents, tax_cents, withholding_cents, total_cents, fiscal_hash, created_at, issued_at, notes, num_serie)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             invoice.id,
             invoice.company_id,
@@ -859,17 +1034,17 @@ pub(super) fn insert_invoice(
             invoice.fiscal_year,
             invoice.series,
             invoice.number,
-            format!("{:?}", invoice.kind),
-            format!("{:?}", invoice.status),
+            invoice.kind.as_str(),
+            invoice.status.as_str(),
             invoice.rectifies_invoice_id,
             invoice
                 .rectification_reason_code
                 .as_ref()
-                .map(|value| format!("{:?}", value)),
+                .map(|value| value.as_str()),
             invoice
                 .rectification_method
                 .as_ref()
-                .map(|value| format!("{:?}", value)),
+                .map(|value| value.as_str()),
             invoice.totals.taxable_base_cents,
             invoice.totals.tax_cents,
             invoice.totals.withholding_cents,
@@ -878,22 +1053,32 @@ pub(super) fn insert_invoice(
             invoice.created_at,
             invoice.issued_at,
             invoice.notes,
+            invoice.num_serie,
         ],
     )
     .map_err(db_error)?;
+    replace_lines_and_flags(tx, invoice)
+}
 
-    for (position, line) in invoice.lines.iter().enumerate() {
-        insert_line(tx, &invoice.id, position as i64 + 1, line)?;
-    }
-
-    for flag in &invoice.territory_flags {
+/// Borra y vuelve a escribir líneas y territorios de `invoice` (en un alta no hay nada que borrar).
+fn replace_lines_and_flags(tx: &Transaction<'_>, invoice: &Invoice) -> Result<(), String> {
+    for table in ["invoice_territory_flags", "invoice_lines"] {
         tx.execute(
-            "INSERT INTO invoice_territory_flags (invoice_id, flag) VALUES (?1, ?2)",
-            params![invoice.id, format!("{:?}", flag)],
+            &format!("DELETE FROM {table} WHERE invoice_id = ?1"),
+            params![invoice.id],
         )
         .map_err(db_error)?;
     }
-
+    for (position, line) in invoice.lines.iter().enumerate() {
+        insert_line(tx, &invoice.id, position as i64 + 1, line)?;
+    }
+    for flag in &invoice.territory_flags {
+        tx.execute(
+            "INSERT INTO invoice_territory_flags (invoice_id, flag) VALUES (?1, ?2)",
+            params![invoice.id, flag.as_str()],
+        )
+        .map_err(db_error)?;
+    }
     Ok(())
 }
 
@@ -929,6 +1114,13 @@ pub(super) fn reserve_invoice_number_tx(
     Ok(next)
 }
 
+/// Columna `vat_treatment`: un código desconocido es un error de lectura, nunca S1.
+fn vat_treatment_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<VatTreatment> {
+    VatTreatment::parse(&row.get::<_, String>(index)?).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, err.into())
+    })
+}
+
 pub(super) fn insert_line(
     tx: &Transaction<'_>,
     invoice_id: &str,
@@ -936,8 +1128,8 @@ pub(super) fn insert_line(
     line: &InvoiceLine,
 ) -> Result<(), String> {
     tx.execute(
-        "INSERT INTO invoice_lines (id, invoice_id, position, description, quantity, unit_price_cents, discount_rate_basis_points, taxable_base_cents, tax_rate_basis_points, tax_cents, withholding_rate_basis_points, withholding_cents, price_pending)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        "INSERT INTO invoice_lines (id, invoice_id, position, description, quantity, unit_price_cents, discount_rate_basis_points, taxable_base_cents, tax_rate_basis_points, tax_cents, withholding_rate_basis_points, withholding_cents, price_pending, vat_treatment, surcharge_rate_basis_points, surcharge_cents)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             line.id,
             invoice_id,
@@ -952,6 +1144,9 @@ pub(super) fn insert_line(
             line.withholding_rate_basis_points,
             line.withholding_cents,
             line.price_pending,
+            line.vat_treatment.code(),
+            line.surcharge_rate_basis_points,
+            line.surcharge_cents,
         ],
     )
     .map(|_| ())

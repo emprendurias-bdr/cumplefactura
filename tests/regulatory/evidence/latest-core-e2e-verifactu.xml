@@ -11,7 +11,7 @@
       <sf:IDVersion>1.0</sf:IDVersion>
       <sf:IDFactura>
         <sf:IDEmisorFactura>B00000000</sf:IDEmisorFactura>
-        <sf:NumSerieFactura>VENDI2026-7</sf:NumSerieFactura>
+        <sf:NumSerieFactura>VENDI202607</sf:NumSerieFactura>
         <sf:FechaExpedicionFactura>31-05-2026</sf:FechaExpedicionFactura>
       </sf:IDFactura>
       <sf:NombreRazonEmisor>Demo CumpleFactura SL</sf:NombreRazonEmisor>
@@ -40,19 +40,19 @@
         <sf:PrimerRegistro>S</sf:PrimerRegistro>
       </sf:Encadenamiento>
       <sf:SistemaInformatico>
-        <sf:NombreRazon>Demo CumpleFactura SL</sf:NombreRazon>
-        <sf:NIF>B00000000</sf:NIF>
+        <sf:NombreRazon>VENDINGSAIZARAGON, S.L.</sf:NombreRazon>
+        <sf:NIF>B98945173</sf:NIF>
         <sf:NombreSistemaInformatico>CumpleFactura</sf:NombreSistemaInformatico>
         <sf:IdSistemaInformatico>CF</sf:IdSistemaInformatico>
-        <sf:Version>0.1.0</sf:Version>
+        <sf:Version>1.0.0-rc.1</sf:Version>
         <sf:NumeroInstalacion>LOCAL-B00000000</sf:NumeroInstalacion>
-        <sf:TipoUsoPosibleSoloVerifactu>N</sf:TipoUsoPosibleSoloVerifactu>
+        <sf:TipoUsoPosibleSoloVerifactu>S</sf:TipoUsoPosibleSoloVerifactu>
         <sf:TipoUsoPosibleMultiOT>S</sf:TipoUsoPosibleMultiOT>
-        <sf:IndicadorMultiplesOT>S</sf:IndicadorMultiplesOT>
+        <sf:IndicadorMultiplesOT>N</sf:IndicadorMultiplesOT>
       </sf:SistemaInformatico>
-      <sf:FechaHoraHusoGenRegistro>2026-05-31T10:00:00+02:00</sf:FechaHoraHusoGenRegistro>
+      <sf:FechaHoraHusoGenRegistro>2026-11-30T19:23:38+02:00</sf:FechaHoraHusoGenRegistro>
       <sf:TipoHuella>01</sf:TipoHuella>
-      <sf:Huella>BD0EFD5006EFE8DCBDDF5041AB764C3BB967C7C3E95D2A07450DBD2856EC43A9</sf:Huella>
+      <sf:Huella>231D115FF1E747DF68D554DB1A83F58699D8CCB7567B4BB5DA6268018E0693AC</sf:Huella>
     </sf:RegistroAlta>
   </sfLR:RegistroFactura>
 </sfLR:RegFactuSistemaFacturacion>

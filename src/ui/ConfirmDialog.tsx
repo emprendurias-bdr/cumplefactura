@@ -6,11 +6,12 @@
  * obligatorio en borrados y anulaciones de documentos). El botón queda deshabilitado hasta cumplirlos.
  * Ctrl+Enter confirma si está permitido.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { t } from "../i18n/es";
 import { Button } from "./Button";
 import { Callout } from "./Callout";
 import { Checkbox, Field } from "./Field";
+import { useDialog } from "./useDialog";
 
 type Props = {
   open: boolean;
@@ -21,7 +22,6 @@ type Props = {
   danger?: boolean;
   acknowledge?: boolean;
   reason?: boolean;
-  loading?: boolean;
   loadingText?: string;
   /** Si devuelve una promesa, el botón queda en «cargando» hasta que termine. */
   onConfirm: (reason: string) => void | Promise<unknown>;
@@ -30,32 +30,23 @@ type Props = {
 
 export function ConfirmDialog(props: Props) {
   const { open, title, consequences, irreversible, verb, danger, acknowledge, reason, loadingText, onConfirm, onCancel } = props;
-  const [busy, setBusy] = useState(false);
-  const loading = props.loading || busy;
-  const ref = useRef<HTMLDialogElement>(null);
+  const [loading, setLoading] = useState(false);
   const titleId = useId();
   const [understood, setUnderstood] = useState(false);
   const [motive, setMotive] = useState("");
-
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      setUnderstood(false);
-      setMotive("");
-      dialog.showModal();
-    }
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
+  const ref = useDialog(open, () => {
+    setUnderstood(false);
+    setMotive("");
+  });
 
   const allowed = (!acknowledge || understood) && (!reason || motive.trim().length > 0) && !loading;
   async function confirm() {
     if (!allowed) return;
-    setBusy(true);
+    setLoading(true);
     try {
       await onConfirm(motive.trim());
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   }
 

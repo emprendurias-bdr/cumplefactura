@@ -1,4 +1,7 @@
 //! Catálogo producto/servicio (SKU, precios, IVA/IRPF/dto).
+//!
+//! Importes en céntimos y tipos en puntos básicos (2100 = 21 %), entre 0 y 10000. El SKU se
+//! guarda en mayúsculas ASCII; sin `id` se crea un producto nuevo con UUID v4.
 
 use super::require;
 use chrono::Utc;
@@ -9,6 +12,16 @@ use uuid::Uuid;
 pub enum ProductKind {
     Service,
     Product,
+}
+
+impl ProductKind {
+    /// Texto guardado en SQLite; igual a su nombre serde.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Service => "Service",
+            Self::Product => "Product",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

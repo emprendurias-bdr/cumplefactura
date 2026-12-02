@@ -1,6 +1,6 @@
 # CumpleFactura
 
-App de escritorio **local-first** (Tauri 2 + React + SQLite) para facturación y cumplimiento VERI\*FACTU. Estado: pre-MVP, pendiente de homologación.
+App de escritorio **local-first** (Tauri 2 + React + SQLite) para facturación y cumplimiento VERI\*FACTU. Estado: MVP funcional sin homologar; no apto para producción (ver `docs/legal/REQUISITOS_SIF.md`).
 
 ## Arquitectura
 
@@ -13,7 +13,7 @@ crates/fiscal-contract/  contrato compartido app ↔ sidecar
 tools/ → gate regulatorio → tests/regulatory/evidence/
 ```
 
-- La app genera, numera, encadena y valida el XML. Nunca abre el certificado ni sale a internet.
+- La app genera, numera, encadena y valida el XML. Nunca abre el certificado ni sale a internet. Detalle de la app: [`docs/ARQUITECTURA_APP.md`](docs/ARQUITECTURA_APP.md).
 - El sidecar es el único proceso que usa el certificado `vault://certs/<id>` y envía a la AEAT. Ver [`sidecar/ARQUITECTURA.md`](sidecar/ARQUITECTURA.md).
 - En modo VERI\*FACTU los registros no se firman: basta la huella (RD 1007/2023, art. 16.3).
 
@@ -44,7 +44,7 @@ Variables de entorno del envío real (por defecto todo bloqueado):
 | `sidecar/` | Proceso que envía a la AEAT |
 | `crates/fiscal-contract/` | Mensajes, HMAC, endpoints y lector HTTP comunes |
 | `tools/` | Validadores y gate |
-| `tests/regulatory/` | Specs, fixtures y evidencia |
-| `docs/` | Plan MVP, UX/UI, maquetas y `revisar/` (documentos pendientes de decidir) |
+| `tests/` | `ui/` (tests de la interfaz, `npm test`) y `regulatory/` (specs, fixtures y evidencia) |
+| `docs/` | Arquitectura, legal, planes y diseño; índice en [`docs/README.md`](docs/README.md) |
 
 No editar a mano: `dist/`, `target/`, `src-tauri/gen/`, `src-tauri/binaries/`, `tests/regulatory/evidence/*` ni los XSD AEAT de `src-tauri/resources/xsd/verifactu/`.

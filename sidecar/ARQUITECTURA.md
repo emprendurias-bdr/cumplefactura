@@ -46,7 +46,7 @@ El modo «No VERI*FACTU», que firma registros y no los envía, queda fuera de v
                                        │ HTTPS + TLS mutuo
                                        ▼
             prewww1.aeat.es / prewww10.aeat.es (pruebas)
-            www1 / www10.agenciatributaria.gob.es (producción, bloqueado en v1)
+            www1 / www10.agenciatributaria.gob.es (producción, solo con --allow-production)
 ```
 
 `crates/fiscal-contract` contiene lo que comparten la app y el sidecar: rutas, mensajes JSON, HMAC, la lista de endpoints y el lector HTTP. Si el contrato cambia, ambos dejan de compilar a la vez.
@@ -63,8 +63,8 @@ Interruptores de arranque:
 
 | Interruptor | Por defecto | Efecto |
 |---|---|---|
-| `--allow-aeat` | apagado | Sin él, ninguna conexión saliente. La app lo pasa solo si `CUMPLEFACTURA_SIDECAR_ALLOW_AEAT=1`. |
-| `--allow-production` | apagado | Sin él, solo endpoints de pruebas. v1 no lo pasa nunca. |
+| `--allow-aeat` | apagado | Sin él, ninguna conexión saliente. La app lo pasa si «Envío real a la AEAT» está encendido en Ajustes › Fiscalidad, o con `CUMPLEFACTURA_SIDECAR_ALLOW_AEAT=1` (gate y homologación). |
+| `--allow-production` | apagado | Sin él, solo endpoints de pruebas. La app lo pasa solo con el envío real encendido y el entorno de producción elegido en Ajustes tras confirmarlo; la variable de entorno nunca lo activa. Al cambiar estos ajustes, la app para el sidecar y lo relanza con las banderas nuevas en el siguiente uso. |
 | `--vault-dir <carpeta>` | ninguno | Única carpeta de certificados. La app pasa `<datos de la app>/certs` o `CUMPLEFACTURA_CERT_VAULT_DIR`. |
 
 ## Contrato HTTP
@@ -171,7 +171,7 @@ Si todas pasan, se envía y la respuesta es 200 aunque la AEAT rechace el regist
 | `rejected` | `EstadoEnvio=Incorrecto` o la AEAT devolvió un `SOAP Fault`, que va en `soap_fault`. |
 | `transport_error` | No hubo respuesta AEAT interpretable: DNS, TLS, red o respuesta ilegible. El detalle va en `descripcion_error`. |
 
-`external_call_performed: true` significa que se intentó la conexión. Con `transport_error` la AEAT pudo recibir el registro sin que llegara la respuesta. La app lo guarda igualmente en `verifactu_submissions`, lo muestra como «sin confirmar» y deja reintentar **solo a petición del usuario**.
+`external_call_performed: true` significa que se intentó la conexión. Con `transport_error` la AEAT pudo recibir el registro sin que llegara la respuesta. La app lo guarda igualmente en `verifactu_submissions`, lo muestra como «sin confirmar» y la cola de remisión lo reintenta en su siguiente vuelta (al menos cada hora, con `Incidencia=S`) o cuando el usuario pulsa «Reintentar ahora». En modo de contraseña `session` (el de por defecto), las vueltas automáticas solo envían tras una comprobación previa correcta en la sesión actual (`src/useVerifactu.ts`, `confirmedPassword`); hasta entonces solo actualizan el estado. En modo `env` envían siempre. El sidecar nunca reintenta por su cuenta.
 
 Antes de llamar al sidecar, la app rechaza `xml_already_accepted_by_aeat` (ese XML ya tiene una respuesta `accepted` o `accepted_with_errors`) y `aeat_wait_time_pending:<segundos>` (la última respuesta de la AEAT para esa empresa y ese endpoint pidió esperar y aún no ha pasado el tiempo).
 
@@ -187,8 +187,8 @@ Otros errores del canal: 400 `bad_request` (JSON ilegible), 401 `hmac_invalid`, 
 | Leer ficheros fuera del vault | Id restringido a `[A-Za-z0-9_-]` y ruta canonizada dentro del vault. |
 | XML manipulado entre la app y la AEAT | La app envía el SHA-256 y el sidecar lo recalcula. La app comprueba el hash devuelto. |
 | XXE o DTD en el XML | `roxmltree` rechaza DTD. |
-| Enviar a producción por error | Hace falta `--allow-production`, que v1 nunca pasa. |
-| Doble registro por reintento automático | No hay reintentos automáticos. La app impide reenviar un XML ya aceptado e impone `TiempoEsperaEnvio`. |
+| Enviar a producción por error | Hace falta `--allow-production`, que la app solo pasa con el envío real encendido y producción confirmada en Ajustes; la variable de entorno nunca lo activa. |
+| Doble registro por reintento automático | La cola (S4) reenvía el mismo XML tras «sin confirmar»; si ya llegó, la AEAT responde `RegistroDuplicado` y `soap.rs` toma el estado que ya consta allí. La app impide reenviar un XML ya aceptado e impone `TiempoEsperaEnvio`. |
 | Servidor AEAT suplantado | Validación TLS estándar del sistema, sin excepciones. |
 | Filtración por logs o respuestas | Los logs solo llevan método, ruta, estado y traza. Las respuestas no contienen referencias, rutas, contraseñas ni el XML de la AEAT. La app rechaza respuestas que contengan la referencia, el secreto o la contraseña. |
 | Contraseña robada de la app o del disco | En modo `session` solo vive en memoria y viaja por loopback firmada; nunca se escribe en SQLite, logs ni ficheros. |
@@ -216,8 +216,9 @@ Otros errores del canal: 400 `bad_request` (JSON ilegible), 401 `hmac_invalid`, 
 
 ```bash
 cargo test -p cumplefactura-sidecar        # política, SOAP, vault, TLS y proceso real
-node tools/build-sidecar.mjs --debug       # compila y copia a src-tauri/binaries/
-node tools/verify-sidecar-smoke.mjs        # smoke del binario empaquetado (gate)
+node tools/build-sidecar.mjs --debug       # compila en debug y copia a src-tauri/binaries/ (para empaquetar)
+cargo build -p cumplefactura-sidecar --release
+node tools/verify-sidecar-smoke.mjs        # smoke de target/release/cumplefactura-sidecar (gate)
 node tools/homolog-verifactu.mjs --help    # envío real a la AEAT de pruebas (manual)
 ```
 
@@ -288,4 +289,4 @@ sha256 devuelto == enviado?
 insert verifactu_submissions (siempre, también transport_error)
 ```
 
-Cualquier fallo en 1–6 devuelve `409 {error, external_call_performed:false}` **antes** del paso 7. Un fallo en 7 devuelve 200 con `status: transport_error` y `external_call_performed: true`: la AEAT pudo recibir el registro, así que la app lo guarda, lo muestra como «sin confirmar» y no lo reintenta sola.
+Cualquier fallo en 1–6 devuelve `409 {error, external_call_performed:false}` **antes** del paso 7. Un fallo en 7 devuelve 200 con `status: transport_error` y `external_call_performed: true`: la AEAT pudo recibir el registro, así que la app lo guarda, lo muestra como «sin confirmar» y la cola de remisión lo reenvía en la siguiente vuelta que envíe (en modo `session`, solo tras una comprobación previa correcta en la sesión) (si ya había llegado, la AEAT responde `RegistroDuplicado`).

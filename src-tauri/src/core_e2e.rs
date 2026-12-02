@@ -1,3 +1,7 @@
+//! Prueba de punta a punta del núcleo sobre SQLite real en memoria: empresa, cliente, emisión,
+//! huella, cadena, XML (XSD), PDF y exportaciones. Solo con `CUMPLEFACTURA_WRITE_CORE_E2E_EVIDENCE`
+//! deja la evidencia en `tests/regulatory/evidence`; si no, escribe en la carpeta temporal.
+
 use crate::db;
 use crate::domain::company::{Company, CompanyInput, InvoiceSeriesConfigInput};
 use crate::domain::customer::{Customer, CustomerInput, CustomerKind};
@@ -5,7 +9,7 @@ use crate::domain::invoice::{
     Invoice, InvoiceDraftInput, InvoiceIssueInput, InvoiceKind, InvoiceLineInput,
 };
 use crate::domain::tax::TerritoryFlag;
-use crate::services::{audit::AuditEvent, export, fiscal_chain, pdf, verifactu, verifactu_submit};
+use crate::services::{export, fiscal_chain, pdf, verifactu, verifactu_submit};
 use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
@@ -40,6 +44,7 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
         municipality: "Madrid".to_string(),
         province: "Madrid".to_string(),
         country_code: "ES".to_string(),
+        id_type: None,
     });
     db::insert_company(&conn, &company).expect("company insert");
     db::upsert_customer(&conn, &customer).expect("customer insert");
@@ -79,54 +84,31 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
             tax_rate_basis_points: 2_100,
             withholding_rate_basis_points: None,
             price_pending: None,
+            vat_treatment: Default::default(),
+            surcharge_rate_basis_points: None,
         }],
     };
     let draft = Invoice::draft(draft_input.clone()).expect("draft invoice");
     db::insert_invoice_draft(&mut conn, &draft).expect("draft persistence");
 
     let issued_at = "2026-05-31T10:00:00+02:00".to_string();
-    let reserved_number =
-        db::reserve_invoice_number(&mut conn, &company.id, 2026, &series_config.resolved_series)
-            .expect("reserved number");
-    let (issued, _) = Invoice::issue(InvoiceIssueInput {
-        draft: draft_input,
-        number: reserved_number,
-        issued_at: issued_at.clone(),
-        actor: "core-e2e".to_string(),
-        previous_audit_hash: db::latest_audit_hash(&conn).expect("previous audit hash"),
-    })
-    .expect("issued invoice");
-
-    let previous_fiscal_hash = db::latest_fiscal_record_hash_for_company(&conn, &company.id)
-        .expect("previous fiscal hash");
-    let invoice_type =
-        verifactu::registro_alta_invoice_type_for_kind("Complete", None).expect("invoice type");
-    let fiscal_hash = verifactu::IssuedAlta {
-        issuer_tax_id: &company.tax_id,
-        series: &issued.series,
-        number: issued.number.expect("issued number"),
-        issued_at: issued.issued_at.as_deref().expect("issued_at"),
-        tax_cents: issued.totals.tax_cents,
-        total_cents: issued.totals.total_cents,
-        invoice_type,
-        previous_hash: previous_fiscal_hash.as_deref(),
-    }
-    .hash()
-    .expect("AEAT fiscal hash");
-    let audit_event = AuditEvent::invoice_issued(
-        issued.id.clone(),
-        "core-e2e".to_string(),
-        fiscal_hash.clone(),
-        db::latest_audit_hash(&conn).expect("audit hash"),
-    );
-    db::insert_issued_invoice(
+    // Número, huella, alta, registro fiscal y auditoría en una sola transacción (N1).
+    let issued_result = db::issue_invoice(
         &mut conn,
-        &issued,
-        &fiscal_hash,
-        previous_fiscal_hash.as_deref(),
-        &audit_event,
+        InvoiceIssueInput {
+            draft: draft_input,
+            number: 0,
+            issued_at: issued_at.clone(),
+            actor: "core-e2e".to_string(),
+            previous_audit_hash: None,
+        },
+        Some(&draft.id),
+        &verifactu::generated_at_now(),
+        None,
     )
     .expect("issued invoice persistence");
+    let issued = issued_result.invoice;
+    let fiscal_hash = issued_result.fiscal_hash;
 
     let invoice_data = db::invoice_pdf_data(&conn, &issued.id).expect("invoice data");
     let assets = verifactu::dev_verifactu_xsd_assets().expect("dev XSD assets");
@@ -186,7 +168,7 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
     remove_if_exists(&csv_path);
     export::write_invoice_csv(
         csv_path.to_str().expect("csv utf8"),
-        &db::list_invoices(&conn).expect("invoice list for csv"),
+        &db::list_invoices_filtered(&conn, Default::default()).expect("invoice list for csv"),
     )
     .expect("CSV export");
 
@@ -201,7 +183,8 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
     remove_if_exists(&audit_export_path);
     export::write_fiscal_audit_json(
         audit_export_path.to_str().expect("audit json utf8"),
-        db::list_invoices(&conn).expect("invoice list for audit export"),
+        db::list_invoices_filtered(&conn, Default::default())
+            .expect("invoice list for audit export"),
         db::list_audit_events(&conn).expect("audit list for audit export"),
         db::list_fiscal_records(&conn).expect("fiscal list for audit export"),
         fiscal_chain::verify(&conn).expect("chain verification for audit export"),
@@ -212,6 +195,7 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
         &conn,
         &issued.id,
         xml_path.to_str().expect("xml utf8"),
+        verifactu_submit::PAYLOAD_VERSION,
     )
     .expect("fiscal export");
     let export_id = xml_export.export_id.clone();
@@ -236,8 +220,15 @@ fn real_sqlite_verifactu_core_workflow_generates_evidence() {
         .contains("Signature"));
     assert_eq!(db::list_companies(&conn).expect("companies").len(), 1);
     assert_eq!(db::list_customers(&conn).expect("customers").len(), 1);
-    assert_eq!(db::list_invoices(&conn).expect("invoices").len(), 2);
-    assert_eq!(db::list_audit_events(&conn).expect("audit").len(), 1);
+    // El borrador se consume al emitir (misma transacción).
+    assert_eq!(
+        db::list_invoices_filtered(&conn, Default::default())
+            .expect("invoices")
+            .len(),
+        1
+    );
+    // `series_saved` (en la transacción de la serie) e `invoice_issued`.
+    assert_eq!(db::list_audit_events(&conn).expect("audit").len(), 2);
     assert_eq!(
         db::list_fiscal_records(&conn)
             .expect("fiscal records")

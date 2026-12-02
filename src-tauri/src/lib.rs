@@ -9,6 +9,8 @@ mod commands;
 mod core_e2e;
 mod db;
 mod domain;
+#[cfg(test)]
+mod golden;
 mod services;
 
 /// Inicializa SQLite, plugin dialog, el gestor del sidecar y el `invoke_handler`.
@@ -64,6 +66,7 @@ pub fn run() {
             commands::fiscal::backup_restore,
             commands::fiscal::invoice_export_json,
             commands::fiscal::invoice_export_csv,
+            commands::libros::libro_expedidas_export,
             commands::fiscal::fiscal_audit_export,
             commands::fiscal::verifactu_xml_draft_export,
             commands::fiscal::verifactu_xml_anulacion_draft_export,
@@ -71,7 +74,8 @@ pub fn run() {
             commands::fiscal::fiscal_record_list,
             commands::fiscal::fiscal_chain_verify,
             commands::fiscal::verifactu_submit_preflight,
-            commands::fiscal::verifactu_submit,
+            commands::fiscal::remision_run,
+            commands::fiscal::remision_status,
             commands::recurring::recurring_list,
             commands::recurring::recurring_save,
             commands::recurring::recurring_set_active,
@@ -79,6 +83,9 @@ pub fn run() {
             commands::recurring::recurring_generate_due,
             commands::recurring::recurring_preview,
             commands::fiscal::verifactu_submission_list,
+            commands::fiscal::verifactu_pending_anulacion,
+            commands::fiscal::invoice_anulacion_rejection,
+            commands::fiscal::invoice_void_desist,
         ])
         .build(tauri::generate_context!())
         .expect("error while building CumpleFactura")

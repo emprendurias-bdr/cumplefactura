@@ -8,12 +8,10 @@
 //! manual (`invoice_issue`). Borrar una plantilla es lógico (`deleted_at`) y no borra sus facturas.
 
 use super::*;
+use crate::domain::dates::DATE_FORMAT;
 use crate::domain::invoice::{InvoiceDraftInput, InvoiceKind, InvoiceLineInput};
 use crate::domain::tax::TerritoryFlag;
 use chrono::{Datelike, Months, NaiveDate, Utc};
-use sha2::{Digest, Sha256};
-
-const DATE_FORMAT: &str = "%Y-%m-%d";
 
 /// Contenido que se copia en cada borrador: mismas líneas que `InvoiceLineInput`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,11 +67,6 @@ pub struct RecurringPreviewItem {
 pub struct RecurringGenerateResult {
     pub created: Vec<String>,
     pub skipped: Vec<String>,
-}
-
-pub fn parse_iso_date(value: &str, field: &str) -> Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(value.trim(), DATE_FORMAT)
-        .map_err(|_| format!("validation_error:{field}"))
 }
 
 fn frequency_months(frequency: &str) -> Result<u32, String> {
@@ -141,10 +134,7 @@ fn draft_input(
 }
 
 fn exists(conn: &Connection, sql: &str, id: &str) -> Result<bool, String> {
-    conn.query_row(sql, params![id], |_| Ok(()))
-        .optional()
-        .map(|row| row.is_some())
-        .map_err(db_error)
+    query_opt(conn, sql, params![id], |_| Ok(())).map(|row| row.is_some())
 }
 
 /// Valida la entrada y la devuelve como plantilla (sin guardar). `next_run_date` = primer periodo.
@@ -195,47 +185,23 @@ fn validated(conn: &Connection, input: RecurringInvoiceInput) -> Result<Recurrin
         last_period_key: None,
         total_cents: 0,
     };
-    item.total_cents = template_total_cents(&item).map_err(|_| "validation_error:lines")?;
+    // Los errores de IVA (N3) llevan su propio mensaje; el resto se queda en «revisa las líneas».
+    item.total_cents = template_total_cents(&item).map_err(|err| {
+        if err.starts_with("vat_")
+            || err.starts_with("surcharge_")
+            || err.starts_with("simplified_")
+        {
+            err
+        } else {
+            "validation_error:lines".to_string()
+        }
+    })?;
     Ok(item)
 }
 
 /// Total de un periodo con el mismo cálculo que la factura; el año no influye en el importe.
 fn template_total_cents(item: &RecurringInvoice) -> Result<i64, String> {
     Invoice::draft(draft_input(item, 2026, Vec::new())).map(|draft| draft.totals.total_cents)
-}
-
-fn audit_tx(
-    conn: &Connection,
-    entity_type: &str,
-    entity_id: &str,
-    action: &str,
-    payload: &str,
-) -> Result<(), String> {
-    let payload_hash = fiscal_contract::to_hex(&Sha256::digest(payload.as_bytes()));
-    let event = AuditEvent::operational(
-        entity_type,
-        entity_id,
-        action,
-        payload_hash,
-        latest_audit_hash(conn)?,
-    );
-    conn.execute(
-        "INSERT INTO audit_events (id, entity_type, entity_id, action, actor, occurred_at, payload_hash, previous_hash, hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            event.id,
-            event.entity_type,
-            event.entity_id,
-            event.action,
-            event.actor,
-            event.occurred_at,
-            event.payload_hash,
-            event.previous_hash,
-            event.chain_hash(),
-        ],
-    )
-    .map(|_| ())
-    .map_err(db_error)
 }
 
 fn template_json(item: &RecurringInvoice) -> Result<String, String> {
@@ -260,21 +226,19 @@ fn query_recurring(
     company_id: Option<&str>,
     id: Option<&str>,
 ) -> Result<Vec<RecurringInvoice>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT t.id, t.company_id, t.customer_id, t.label, t.series_code, t.frequency, t.day_of_period,
-                    t.start_date, t.end_date, t.next_run_date, t.template_json, t.active, t.created_at, t.updated_at,
-                    (SELECT r.period_key FROM recurring_runs r WHERE r.recurring_id = t.id
-                     ORDER BY r.run_date DESC LIMIT 1)
-             FROM recurring_invoices t
-             WHERE t.deleted_at IS NULL
-               AND (?1 IS NULL OR t.company_id = ?1)
-               AND (?2 IS NULL OR t.id = ?2)
-             ORDER BY t.next_run_date, t.label",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(params![company_id, id], |row| {
+    let rows = query_all(
+        conn,
+        "SELECT t.id, t.company_id, t.customer_id, t.label, t.series_code, t.frequency, t.day_of_period,
+                t.start_date, t.end_date, t.next_run_date, t.template_json, t.active, t.created_at, t.updated_at,
+                (SELECT r.period_key FROM recurring_runs r WHERE r.recurring_id = t.id
+                 ORDER BY r.run_date DESC LIMIT 1)
+         FROM recurring_invoices t
+         WHERE t.deleted_at IS NULL
+           AND (?1 IS NULL OR t.company_id = ?1)
+           AND (?2 IS NULL OR t.id = ?2)
+         ORDER BY t.next_run_date, t.label",
+        params![company_id, id],
+        |row| {
             Ok((
                 RecurringInvoice {
                     id: row.get(0)?,
@@ -299,11 +263,10 @@ fn query_recurring(
                 },
                 row.get::<_, String>(10)?,
             ))
-        })
-        .map_err(db_error)?;
+        },
+    )?;
     let mut items = Vec::new();
-    for row in rows {
-        let (mut item, json) = row.map_err(db_error)?;
+    for (mut item, json) in rows {
         item.template =
             serde_json::from_str(&json).map_err(|err| format!("template json error: {err}"))?;
         item.total_cents = template_total_cents(&item)?;
@@ -321,7 +284,7 @@ pub fn save_recurring(
     let mut item = validated(conn, input)?;
     let json = template_json(&item)?;
     let now = Utc::now().to_rfc3339();
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     let action = if item.id.trim().is_empty() {
         item.id = uuid::Uuid::new_v4().to_string();
         tx.execute(
@@ -383,7 +346,7 @@ pub fn save_recurring(
     };
     let saved = get_recurring(&tx, &item.id)?;
     let payload = serde_json::to_string(&saved).map_err(|err| err.to_string())?;
-    audit_tx(&tx, "recurring_invoice", &saved.id, action, &payload)?;
+    operational_audit(&tx, "recurring_invoice", &saved.id, action, &payload)?;
     tx.commit().map_err(db_error)?;
     Ok(saved)
 }
@@ -395,7 +358,7 @@ pub fn set_recurring_active(
     active: bool,
     today: NaiveDate,
 ) -> Result<RecurringInvoice, String> {
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     let current = get_recurring(&tx, id)?;
     let mut next = parse_iso_date(&current.next_run_date, "next_run_date")?;
     if active && !current.active {
@@ -416,7 +379,7 @@ pub fn set_recurring_active(
     } else {
         "recurring_paused"
     };
-    audit_tx(&tx, "recurring_invoice", id, action, id)?;
+    operational_audit(&tx, "recurring_invoice", id, action, id)?;
     let saved = get_recurring(&tx, id)?;
     tx.commit().map_err(db_error)?;
     Ok(saved)
@@ -424,7 +387,7 @@ pub fn set_recurring_active(
 
 /// Borrado lógico: conserva `recurring_runs` y las facturas generadas.
 pub fn delete_recurring(conn: &mut Connection, id: &str) -> Result<(), String> {
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     let changed = tx
         .execute(
             "UPDATE recurring_invoices SET deleted_at = ?2, active = 0, updated_at = ?2
@@ -435,7 +398,7 @@ pub fn delete_recurring(conn: &mut Connection, id: &str) -> Result<(), String> {
     if changed == 0 {
         return Err("not_found".to_string());
     }
-    audit_tx(&tx, "recurring_invoice", id, "recurring_deleted", id)?;
+    operational_audit(&tx, "recurring_invoice", id, "recurring_deleted", id)?;
     tx.commit().map_err(db_error)
 }
 
@@ -444,10 +407,7 @@ pub fn generate_due_recurring(
     conn: &mut Connection,
     today: NaiveDate,
 ) -> Result<RecurringGenerateResult, String> {
-    let flags: Vec<TerritoryFlag> =
-        serde_json::to_value(get_app_settings(conn)?.default_territory_flags)
-            .and_then(serde_json::from_value)
-            .map_err(|err| format!("settings json error: {err}"))?;
+    let flags = get_app_settings(conn)?.default_territory_flags;
     let mut result = RecurringGenerateResult::default();
     for item in list_recurring(conn, None)?.into_iter().filter(|t| t.active) {
         let end = item
@@ -459,16 +419,15 @@ pub fn generate_due_recurring(
         while run <= today && end.is_none_or(|end| run <= end) {
             let key = period_key(run, &item.frequency)?;
             let next = advance(run, &item.frequency)?;
-            let tx = conn.transaction().map_err(db_error)?;
-            let done = tx
-                .query_row(
-                    "SELECT 1 FROM recurring_runs WHERE recurring_id = ?1 AND period_key = ?2",
-                    params![item.id, key],
-                    |_| Ok(()),
-                )
-                .optional()
-                .map_err(db_error)?
-                .is_some();
+            // Una transacción por periodo: si uno falla, los anteriores ya quedan generados.
+            let tx = write_tx(conn)?;
+            let done = query_opt(
+                &tx,
+                "SELECT 1 FROM recurring_runs WHERE recurring_id = ?1 AND period_key = ?2",
+                params![item.id, key],
+                |_| Ok(()),
+            )?
+            .is_some();
             if done {
                 result.skipped.push(key);
             } else {
@@ -487,7 +446,7 @@ pub fn generate_due_recurring(
                 )
                 .map_err(db_error)?;
                 let payload = format!("{}|{}|{}", item.id, key, invoice.id);
-                audit_tx(
+                operational_audit(
                     &tx,
                     "invoice",
                     &invoice.id,
@@ -548,38 +507,14 @@ pub fn preview_recurring(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::company::{Company, CompanyInput};
-    use crate::domain::customer::{Customer, CustomerInput, CustomerKind};
+    use crate::db::tests::{line, seeded_conn};
 
     fn day(value: &str) -> NaiveDate {
         parse_iso_date(value, "test").expect("date")
     }
 
     fn setup() -> (Connection, RecurringInvoiceInput) {
-        let conn = test_conn();
-        let company = Company::from_input(CompanyInput {
-            legal_name: "Demo SL".to_string(),
-            tax_id: "B00000000".to_string(),
-            address: "Calle Demo 1".to_string(),
-            postal_code: "28001".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-            default_series: Some("A".to_string()),
-        });
-        let customer = Customer::from_input(CustomerInput {
-            id: None,
-            display_name: "Cliente Demo".to_string(),
-            tax_id: "00000000T".to_string(),
-            kind: CustomerKind::Business,
-            address: "Calle Cliente 1".to_string(),
-            postal_code: "28002".to_string(),
-            municipality: "Madrid".to_string(),
-            province: "Madrid".to_string(),
-            country_code: "ES".to_string(),
-        });
-        insert_company(&conn, &company).expect("company");
-        upsert_customer(&conn, &customer).expect("customer");
+        let (conn, company, customer) = seeded_conn();
         let input = RecurringInvoiceInput {
             id: None,
             company_id: company.id,
@@ -591,15 +526,7 @@ mod tests {
             start_date: "2026-11-01".to_string(),
             end_date: None,
             template: RecurringTemplate {
-                lines: vec![InvoiceLineInput {
-                    description: "Mantenimiento web".to_string(),
-                    quantity: 1,
-                    unit_price_cents: 10_000,
-                    discount_rate_basis_points: None,
-                    tax_rate_basis_points: 2_100,
-                    withholding_rate_basis_points: None,
-                    price_pending: None,
-                }],
+                lines: vec![line("Mantenimiento web", 10_000, 2_100)],
                 notes: "Pago por transferencia".to_string(),
             },
         };
@@ -740,14 +667,17 @@ mod tests {
             Some("Cuota mantenimiento")
         );
         assert_eq!(detail.recurring_period_key.as_deref(), Some("2026-11"));
-        let row = list_invoices(&conn).expect("list").remove(0);
+        let row = list_invoices_filtered(&conn, Default::default())
+            .expect("list")
+            .remove(0);
         assert_eq!(row.recurring_label.as_deref(), Some("Cuota mantenimiento"));
         assert_eq!(row.recurring_period_key.as_deref(), Some("2026-11"));
         assert_eq!((row.payment_status.as_str(), row.paid_cents), ("unpaid", 0));
 
         // Al emitir, el periodo pasa a la factura emitida y el origen se sigue viendo.
         let item = list_recurring(&conn, None).expect("list").remove(0);
-        let (issued, hash) = Invoice::issue(crate::domain::invoice::InvoiceIssueInput {
+        let hash = "a".repeat(64);
+        let issued = Invoice::issue(crate::domain::invoice::InvoiceIssueInput {
             draft: draft_input(&item, 2026, Vec::new()),
             number: 1,
             issued_at: "2026-11-05T10:00:00Z".to_string(),
@@ -755,7 +685,12 @@ mod tests {
             previous_audit_hash: None,
         })
         .expect("issue");
-        let event = AuditEvent::invoice_issued(issued.id.clone(), "t".into(), hash.clone(), None);
+        let event = AuditEvent::invoice_issued(
+            issued.id.clone(),
+            "t".into(),
+            hash.clone(),
+            latest_audit_hash(&conn).expect("head"),
+        );
         insert_issued_invoice_from_draft(&mut conn, &issued, &hash, None, &event, Some(draft_id))
             .expect("insert");
         let detail = get_invoice_detail(&conn, &issued.id).expect("issued detail");

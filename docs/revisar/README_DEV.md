@@ -56,7 +56,7 @@ Incluido:
 - Comandos Rust iniciales para empresa, cliente, factura, fiscal, defaults, exports y backup.
 - Defaults de app/export resueltos por `app_defaults_get`; React no hardcodea un perfil de Windows.
 - Dominio Rust para factura, totales, rectificativa, flags territoriales y hash fiscal.
-- Series de facturacion configurables por empresa/ejercicio: codigo, año opcional, separador, padding y siguiente numero (`VENDI202601`, `AL-001`, `C-001`, `I-001`).
+- Series de facturacion configurables por empresa/ejercicio: codigo, año opcional, separador, padding y siguiente numero (`V202601`, `AL-001`, `C-001`, `I-001`).
 - Al guardar serie se inicializa `invoice_sequences` y se bloquea cualquier `next_number` que choque con facturas ya emitidas.
 - Editor de factura con selector de serie por factura y lineas editables: cantidad, precio, descuento, IVA e IRPF.
 - Alta/edicion real de empresas y clientes desde formularios; el demo solo rellena campos.

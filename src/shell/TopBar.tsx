@@ -1,28 +1,27 @@
 /**
  * Barra superior (design.md §5.1), 52 px en --surface: BDR. · icono + CumpleFactura ·
- * ContextSelect Empresa · Serie · buscador Ctrl K (abre la paleta) · chip de cadena · ⚙ · avatar.
+ * ContextSelect Empresa · Serie · buscador Ctrl K (abre la paleta) · chip de entorno de envío (S3) ·
+ * chip de remisión (S4) · chip de cadena · ⚙ · avatar.
  * Sin campana de avisos. El avatar es la inicial de la empresa activa; sin Cuenta BDR en
  * escritorio, «Cambiar de app» se ve deshabilitado con su motivo (§7.14).
  */
 import { Icon } from "../components/Icon";
 import { t } from "../i18n/es";
+import { href } from "../lib/routes";
 import { AppearancePanel } from "../ui/AppearancePanel";
 import { ContextSelect } from "../ui/ContextSelect";
 import type { Model } from "../useCumpleFactura";
+import type { Verifactu } from "../useVerifactu";
+import { Brand } from "./Brand";
 import { ChainChip } from "./ChainChip";
+import { RemisionChip } from "./RemisionChip";
+import { SendingChip } from "./SendingChip";
 
-export function TopBar({ m, onSearch }: { m: Model; onSearch: () => void }) {
+export function TopBar({ m, vf, onSearch }: { m: Model; vf: Verifactu; onSearch: () => void }) {
   const initial = m.company?.legal_name.trim()[0]?.toUpperCase();
   return (
     <header className="bdr-top">
-      <a className="bdr-brand" href="#/facturas" aria-label={t("app.inicio")}>
-        BDR<span>.</span>
-      </a>
-      <span className="bdr-sep" />
-      <span className="bdr-appicon" aria-hidden="true">
-        <Icon name="receipt" size={15} />
-      </span>
-      <span className="bdr-appname">CumpleFactura</span>
+      <Brand home={href({ section: "facturas" })} />
       <ContextSelect
         label={t("contexto.empresa")}
         value={m.company?.id ?? ""}
@@ -43,6 +42,8 @@ export function TopBar({ m, onSearch }: { m: Model; onSearch: () => void }) {
         <span className="bdr-kbd">Ctrl K</span>
       </button>
       <span className="bdr-spacer" />
+      <SendingChip environment={m.sendingEnvironment} enabled={m.sendingEnabled} />
+      <RemisionChip vf={vf} />
       <ChainChip chain={m.fiscalChain} />
       <AppearancePanel />
       <details className="cf-menu cf-avatar">

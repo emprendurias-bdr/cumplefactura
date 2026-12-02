@@ -1,0 +1,3 @@
+﻿fecha;fecha_operacion;serie;numero;tipo_factura;cliente_nombre;cliente_nif;base;porcentaje_iva;cuota_iva;porcentaje_recargo;cuota_recargo;porcentaje_irpf;retencion_irpf;total;tipo_rectificativa;factura_rectificada;fecha_factura_rectificada;tipo_operacion;calificacion
+2026-05-28;;"A";"A-0001";F1;"Cliente Golden SA";"00000000T";40,00;21,00;8,40;5,20;2,08;0,00;0,00;50,48;;;;venta_nacional;S1
+2026-05-28;;"A";"A-0001";F1;"Cliente Golden SA";"00000000T";100,00;21,00;21,00;;;0,00;0,00;121,00;;;;venta_nacional;S1

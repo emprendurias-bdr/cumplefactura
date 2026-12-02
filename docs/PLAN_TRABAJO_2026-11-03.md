@@ -4,7 +4,7 @@ Fecha: 2026-11-03. Autor: Fable 5.1 (sesión «Plan de trabajo optimizado»). De
 
 **Actualización 2026-11-03 (respuestas de Ricardo).** PR #7 fusionado en `main` (ADR-001 aceptada). Interfaz alineada con `design.md` desde el primer PR (ADR-003). Contraseña del certificado: la elige el cliente, con la opción recomendada por defecto (ADR-002). Documentos y Recurrentes especificados para Bilel y David en `docs/ESPEC_DOCUMENTOS_Y_RECURRENTES.md`. Primero lo fiscal, siempre (F3 antes que F4). Evidencia: solo la última ejecución del gate (§3, opción A). `Stepper` de 5 pasos, cambiado en `design.md` (ADR-003).
 
-Fuentes: sesiones «Arrancar servidor frontend local» (3-nov), «Vilel branch merge review» (30-oct → 2-nov, PR #7) y «Repo UX/UI analysis» (30-oct, `docs/ANALISIS_REPO_UX_UI_2026-10-30.md` + `docs/PLAN_UX_UI_2026-10-30.md` + `docs/PROMPT_SESION_SUITE_BDR.md`), más verificación directa del repo en esta sesión.
+Fuentes: sesiones «Arrancar servidor frontend local» (3-nov), «Vilel branch merge review» (30-oct → 2-nov, PR #7) y «Repo UX/UI analysis» (30-oct, `docs/archivo/ANALISIS_REPO_UX_UI_2026-10-30.md` + `docs/archivo/PLAN_UX_UI_2026-10-30.md` + `docs/archivo/PROMPT_SESION_SUITE_BDR.md`), más verificación directa del repo en esta sesión.
 
 ---
 
@@ -155,7 +155,7 @@ No se promete comercialmente «envía a la AEAT» hasta F1.4.
 
 ### F2 — Interfaz BDR sobre PR #7 (6 PR, ~7 días, Opus; en paralelo con F1)
 
-Sigue el orden y los criterios de `docs/PLAN_UX_UI_2026-10-30.md` (tokens → shell → componentes → pantallas) con estos cambios: base `main` tras F0; nada de `@bdr/ui` ni `lucide-react`; destino `src/sections/*` y `src/useCumpleFactura.ts` de PR #7 en vez de `features/` y `useWorkspace.ts`; los 30 comandos del contrato no cambian.
+Sigue el orden y los criterios de `docs/archivo/PLAN_UX_UI_2026-10-30.md` (tokens → shell → componentes → pantallas) con estos cambios: base `main` tras F0; nada de `@bdr/ui` ni `lucide-react`; destino `src/sections/*` y `src/useCumpleFactura.ts` de PR #7 en vez de `features/` y `useWorkspace.ts`; los 30 comandos del contrato no cambian.
 
 | PR | Contenido | Se rescata de fase-2 (copiar, sin dependencias) | Días |
 |---|---|---|---|
@@ -166,7 +166,7 @@ Sigue el orden y los criterios de `docs/PLAN_UX_UI_2026-10-30.md` (tokens → sh
 | F2.5 Editor, emisión y Verifactu | Editor partido 1fr/420 px, ConfirmDialog de emisión con «Lo entiendo», `Ctrl+Enter`, asistente de rectificativa en 4 pasos; pantalla Verifactu con el flujo real de PR #7 (Exportar XML → Comprobación previa → Enviar → Respuesta AEAT) y técnico en `<details>`. | `RectificationWizard.tsx`, `FiscalProgress` → `progress.ts` + test. | 1,5 |
 | F2.6 Ajustes, primer arranque, clientes y productos | Subpáginas de Ajustes (Empresa, Series, Fiscalidad, Certificado, Copias, Avanzado); `FirstRun` a pantalla completa; Clientes y Productos como tabla + formulario lateral. | `FirstRun.tsx`, `Onboarding.tsx` (estructura). | 1 |
 
-Pasos del Stepper Verifactu: **5**, como fija `design.md` v1.4 §10 (ADR-003). Pasos 4 y 5 solo se colorean con fila en `verifactu_submissions`.
+Pasos del Stepper Verifactu: **5**, como fija `design.md` v1.4 §10 (ADR-003). No confundir con las **3 acciones** de envío (Exportar XML → Comprobación previa → Enviar); «Respuesta AEAT» es el resultado de la tercera, no un paso (aclaración L1, 20/11/2026). Pasos 4 y 5 solo se colorean con fila en `verifactu_submissions`.
 
 ### F3 — Cierre fiscal y local-first (4 PR, ~4 días; empieza tras F1.2)
 

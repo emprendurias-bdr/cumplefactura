@@ -2,18 +2,14 @@
 // el handshake, la autenticación HMAC, que falla cerrado sin --allow-aeat y que termina
 // al cerrarse stdin. Nunca pasa --allow-aeat: no puede llamar a la AEAT.
 //
-// Binario: target/release/cumplefactura-sidecar[.exe] (o CUMPLEFACTURA_SIDECAR_PATH).
-import { spawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+// Binario: <CARGO_TARGET_DIR|target>/release/cumplefactura-sidecar[.exe] (o CUMPLEFACTURA_SIDECAR_PATH).
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
-import { pathInfo, root, sha256, writeEvidence } from "./lib.mjs";
+import { join } from "node:path";
+import { bullets, evidenceMarkdown, finish, pathInfo, releaseBinary, sha256, startSidecar, writeEvidence } from "./lib.mjs";
 
-const exeSuffix = process.platform === "win32" ? ".exe" : "";
-const binary =
-  process.env.CUMPLEFACTURA_SIDECAR_PATH?.trim() || resolve(root, `target/release/cumplefactura-sidecar${exeSuffix}`);
+const binary = process.env.CUMPLEFACTURA_SIDECAR_PATH?.trim() || releaseBinary("cumplefactura-sidecar");
 const registro =
   '<sfLR:RegFactuSistemaFacturacion xmlns:sfLR="https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/SuministroLR.xsd"/>';
 
@@ -22,30 +18,14 @@ const checks = {};
 async function main() {
   if (!pathInfo(binary).is_file) throw new Error(`sidecar binary not found: ${binary}`);
   const vaultDir = mkdtempSync(join(tmpdir(), "cf-sidecar-smoke-"));
-  const secret = randomBytes(32);
-  const child = spawn(binary, ["--vault-dir", vaultDir], { stdio: ["pipe", "pipe", "ignore"] });
-  const exited = new Promise((done) => child.on("exit", (code) => done(code)));
+  let child;
   try {
-    child.stdin.write(`${secret.toString("hex")}\n`);
-    const line = await Promise.race([
-      new Promise((done) => createInterface({ input: child.stdout }).once("line", done)),
-      new Promise((_, fail) => setTimeout(() => fail(new Error("handshake timeout")), 10_000)),
-    ]);
-    const handshake = JSON.parse(line);
+    const sidecar = await startSidecar(binary, ["--vault-dir", vaultDir]);
+    child = sidecar.child;
+    const { handshake, post, exited } = sidecar;
     checks.handshake_port_reported = Number.isInteger(handshake.port) && handshake.port > 0;
     checks.handshake_pid_matches = handshake.pid === child.pid;
     const base = `http://127.0.0.1:${handshake.port}`;
-
-    const post = async (path, body, key = secret) => {
-      const text = JSON.stringify(body);
-      const signature = createHmac("sha256", key).update(text).digest("hex");
-      const response = await fetch(base + path, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-signature": signature },
-        body: text,
-      });
-      return { status: response.status, json: await response.json() };
-    };
 
     const health = await (await fetch(`${base}/healthz`)).json();
     checks.healthz_ok = health.status === "ok";
@@ -81,7 +61,7 @@ async function main() {
     const code = await Promise.race([exited, new Promise((done) => setTimeout(() => done("timeout"), 5_000))]);
     checks.exits_when_stdin_closes = code !== "timeout";
   } finally {
-    child.kill();
+    child?.kill();
     rmSync(vaultDir, { recursive: true, force: true });
   }
 }
@@ -93,6 +73,7 @@ try {
   error = caught instanceof Error ? caught.message : String(caught);
 }
 
+// Suelo de comprobaciones (main registra 11): si se dejaran de registrar, el smoke no pasa en vacío.
 const passed = !error && Object.keys(checks).length >= 10 && Object.values(checks).every(Boolean);
 const result = {
   app: "CumpleFactura",
@@ -107,29 +88,11 @@ const result = {
     "It proves process lifecycle, HMAC boundary and fail-closed policy; real mTLS submission is verified manually with tools/homolog-verifactu.mjs.",
   ],
 };
-const md = [
-  "# CumpleFactura sidecar smoke",
-  "",
-  `- Generated: ${result.generated_at}`,
-  `- Status: ${result.status}`,
-  `- Binary: \`${binary}\``,
-  ...(error ? [`- Error: ${error}`] : []),
-  "",
-  "## Checks",
-  "",
-  ...Object.entries(checks).map(([key, value]) => `- ${key}: ${value}`),
-  "",
-  "## Limits",
-  "",
-  ...result.limits.map((limit) => `- ${limit}`),
-];
+const md = evidenceMarkdown(
+  "CumpleFactura sidecar smoke",
+  result,
+  { Checks: Object.entries(checks).map(([key, value]) => `- ${key}: ${value}`), Limits: bullets(result.limits) },
+  [`Binary: \`${binary}\``, ...(error ? [`Error: ${error}`] : [])],
+);
 const { jsonPath, mdPath } = writeEvidence("sidecar-smoke", result, md);
-
-if (!passed) {
-  console.error("CumpleFactura sidecar smoke FAILED");
-  console.error(jsonPath);
-  process.exit(1);
-}
-console.log("CumpleFactura sidecar smoke OK");
-console.log(jsonPath);
-console.log(mdPath);
+finish("CumpleFactura sidecar smoke", passed, [jsonPath, mdPath], [jsonPath]);

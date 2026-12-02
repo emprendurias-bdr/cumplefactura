@@ -5,8 +5,9 @@
  * Menta. El último paso guarda los ajustes y abre «Nueva factura».
  */
 import { useState } from "react";
-import { Icon } from "../components/Icon";
 import { t } from "../i18n/es";
+import { href } from "../lib/routes";
+import { Brand } from "../shell/Brand";
 import { go } from "../shell/useRoute";
 import { AppearancePanel } from "../ui/AppearancePanel";
 import { Button } from "../ui/Button";
@@ -29,16 +30,13 @@ export function FirstRun({ m }: { m: Model }) {
   const back = step > 0 ? <Button variant="ghost" onClick={() => setStep(step - 1)}>{t("comun.atras")}</Button> : null;
 
   async function finish() {
-    if (await m.saveSettings(true)) go("#/facturas/nueva");
+    if (await m.saveSettings(true)) go(href({ section: "facturas", id: "nueva" }));
   }
 
   return (
     <div className="bdr-app">
       <header className="bdr-top">
-        <span className="bdr-brand">BDR<span>.</span></span>
-        <span className="bdr-sep" />
-        <span className="bdr-appicon" aria-hidden="true"><Icon name="receipt" size={15} /></span>
-        <span className="bdr-appname">CumpleFactura</span>
+        <Brand />
         <span className="bdr-spacer" />
         <AppearancePanel />
       </header>

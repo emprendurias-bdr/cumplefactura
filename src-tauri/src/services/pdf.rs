@@ -4,24 +4,38 @@
 //! cantidad, precio, descuento, IVA, IRPF, importe) con saltos de página, totales con desglose
 //! por tipo, observaciones y pie con página. Salida local para el usuario: no es el artefacto
 //! fiscal (huella y XML viven aparte) y las observaciones nunca salen de aquí hacia el registro.
-//! Las facturas emitidas llevan arriba a la derecha el QR tributario VERI*FACTU (35 mm, módulos
-//! vectoriales) y la leyenda `qr::VERIFACTU_LEGEND`; los borradores no llevan QR. Presupuestos,
+//! Las facturas emitidas llevan, solo en la primera página y arriba a la izquierda, el texto
+//! «QR tributario:», el QR VERI*FACTU (módulos vectoriales, 30–40 mm: Orden HAC/1177/2024
+//! art. 21.1) y debajo la leyenda `qr::VERIFACTU_LEGEND`, ambos textos no menores que los datos
+//! (Orden art. 20.1.b; DocQR v0.5.0 apdo. 3); el logo pasa a la derecha. Los borradores no llevan QR. Presupuestos,
 //! proformas y albaranes salen sin QR ni huella y con «Documento sin valor fiscal».
 //! El logo (JPEG o PNG sin alpha, `services::logo`) se incrusta como XObject sin recodificar.
 
-use crate::db::{CommercialDocumentPdfData, InvoicePdfData};
-use crate::domain::invoice::build_line;
+use crate::db::{CommercialDocumentPdfData, InvoicePdfData, InvoicePdfLine};
+use crate::domain::dates::spanish_date;
+use crate::domain::invoice::build_lines;
+use crate::domain::tax::VatTreatment;
+use crate::services::export;
 use crate::services::logo::{self, LogoImage};
 use crate::services::qr::{self, QrEnvironment, VERIFACTU_LEGEND};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
 
-/// Lado del QR: 35 mm en puntos PDF.
-const QR_SIZE: f64 = 99.2;
-/// Margen derecho y superior del QR (A4 = 595 x 842 pt).
-const QR_RIGHT: f64 = 545.0;
-const QR_TOP: f64 = 800.0;
+/// Milímetro en puntos PDF.
+const MM: f64 = 72.0 / 25.4;
+/// Lado del símbolo QR sin zona de silencio (Orden art. 21.1: entre 30 y 40 mm).
+const QR_SYMBOL: f64 = 32.0 * MM;
+/// Tope del QR con su zona de silencio, por si la AEAT mide el conjunto (sin confirmar).
+const QR_MAX: f64 = 40.0 * MM;
+/// Zona de silencio en módulos (ISO/IEC 18004).
+const QR_QUIET: f64 = 4.0;
+/// Blanco mínimo alrededor del símbolo (DocQR v0.5.0 apdo. 3: ≥ 2 mm, se recomiendan 6).
+const QR_MIN_BLANK: f64 = 2.5 * MM;
+/// Texto sobre el QR (DocQR v0.5.0 apdo. 3).
+const QR_LABEL: &str = "QR tributario:";
+/// «QR tributario:» y leyenda: iguales o mayores que el resto de datos de la factura
+/// (DocQR v0.5.0 apdo. 3), cuyo mayor es el «Total» a 12 pt. Solo el título va más grande.
+const QR_TEXT_SIZE: f64 = 12.0;
 const LEFT: f64 = 40.0;
 const RIGHT: f64 = 555.0;
 const TOP: f64 = 802.0;
@@ -36,9 +50,8 @@ pub fn write_invoice_pdf(
     invoice: &InvoicePdfData,
     qr_environment: QrEnvironment,
 ) -> Result<(), String> {
-    let path = new_target(target_path)?;
     let pdf = render(&invoice_sheet(invoice, qr_environment)?);
-    fs::write(path, pdf).map_err(|err| format!("PDF write error: {err}"))
+    export::write_new_file(target_path, pdf)
 }
 
 /// PDF de presupuesto, proforma o albarán. Devuelve el SHA-256 del fichero escrito.
@@ -46,21 +59,9 @@ pub fn write_commercial_document_pdf(
     target_path: &str,
     data: &CommercialDocumentPdfData,
 ) -> Result<String, String> {
-    let path = new_target(target_path)?;
     let pdf = render(&commercial_sheet(data)?);
-    fs::write(path, &pdf).map_err(|err| format!("PDF write error: {err}"))?;
+    export::write_new_file(target_path, &pdf)?;
     Ok(fiscal_contract::sha256_hex(&pdf))
-}
-
-fn new_target(target_path: &str) -> Result<PathBuf, String> {
-    let path = PathBuf::from(target_path);
-    if path.exists() {
-        return Err("target PDF already exists".to_string());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("PDF directory error: {err}"))?;
-    }
-    Ok(path)
 }
 
 struct Party {
@@ -81,6 +82,40 @@ struct Row {
     tax_cents: i64,
     withholding_cents: i64,
     pending: bool,
+    treatment: VatTreatment,
+    surcharge_bp: i64,
+    surcharge_cents: i64,
+}
+
+impl From<InvoicePdfLine> for Row {
+    fn from(line: InvoicePdfLine) -> Self {
+        Self {
+            description: line.description,
+            quantity: line.quantity,
+            unit_price_cents: line.unit_price_cents,
+            discount_bp: line.discount_rate_basis_points,
+            tax_bp: line.tax_rate_basis_points,
+            withholding_bp: line.withholding_rate_basis_points,
+            amount_cents: line.taxable_base_cents,
+            tax_cents: line.tax_cents,
+            withholding_cents: line.withholding_cents,
+            pending: line.price_pending,
+            treatment: line.vat_treatment,
+            surcharge_bp: line.surcharge_rate_basis_points,
+            surcharge_cents: line.surcharge_cents,
+        }
+    }
+}
+
+/// Emisor y cliente (nombre, NIF, dirección) en el orden de la cabecera.
+fn parties(company: [&String; 3], customer: [&String; 3]) -> [Party; 2] {
+    let party = |label, [name, tax_id, address]: [&String; 3]| Party {
+        label,
+        name: name.clone(),
+        tax_id: tax_id.clone(),
+        address: address.clone(),
+    };
+    [party("EMISOR", company), party("CLIENTE", customer)]
 }
 
 impl Row {
@@ -115,11 +150,10 @@ fn invoice_sheet(invoice: &InvoicePdfData, env: QrEnvironment) -> Result<Sheet, 
         (true, "Simplified") => "Factura simplificada".to_string(),
         (true, _) => "Factura".to_string(),
     };
-    let mut subtitle = vec![match invoice.number {
-        Some(number) => format!(
-            "Nº {}-{} · Fecha {}",
-            invoice.series,
-            number,
+    let mut subtitle = vec![match &invoice.num_serie {
+        Some(num_serie) => format!(
+            "Nº {} · Fecha {}",
+            num_serie,
             spanish_date(invoice.issued_at.as_deref().unwrap_or_default())
         ),
         None => format!("Serie {} · sin número hasta emitir", invoice.series),
@@ -128,14 +162,13 @@ fn invoice_sheet(invoice: &InvoicePdfData, env: QrEnvironment) -> Result<Sheet, 
         subtitle.push("Sin valor fiscal hasta su emisión".to_string());
     }
     let mut details = Vec::new();
-    if invoice.status == "Void" {
+    if invoice.status == crate::db::VOID {
         details.push("ANULADA".to_string());
     }
     if let Some(source) = &invoice.rectified_invoice {
         details.push(format!(
-            "Rectifica a la factura {}-{} de {}",
-            source.series,
-            source.number,
+            "Rectifica a la factura {} de {}",
+            source.num_serie,
             spanish_date(&source.issued_at)
         ));
     }
@@ -159,38 +192,21 @@ fn invoice_sheet(invoice: &InvoicePdfData, env: QrEnvironment) -> Result<Sheet, 
         heading,
         heading_size: 20.0,
         subtitle,
-        parties: [
-            Party {
-                label: "EMISOR",
-                name: invoice.company_legal_name.clone(),
-                tax_id: invoice.company_tax_id.clone(),
-                address: invoice.company_address.clone(),
-            },
-            Party {
-                label: "CLIENTE",
-                name: invoice.customer_display_name.clone(),
-                tax_id: invoice.customer_tax_id.clone(),
-                address: invoice.customer_address.clone(),
-            },
-        ],
+        parties: parties(
+            [
+                &invoice.company_legal_name,
+                &invoice.company_tax_id,
+                &invoice.company_address,
+            ],
+            [
+                &invoice.customer_display_name,
+                &invoice.customer_tax_id,
+                &invoice.customer_address,
+            ],
+        ),
         logo: load_logo(invoice.company_logo_path.as_deref()),
         details,
-        rows: invoice
-            .lines
-            .iter()
-            .map(|line| Row {
-                description: line.description.clone(),
-                quantity: line.quantity,
-                unit_price_cents: line.unit_price_cents,
-                discount_bp: line.discount_rate_basis_points,
-                tax_bp: line.tax_rate_basis_points,
-                withholding_bp: line.withholding_rate_basis_points,
-                amount_cents: line.taxable_base_cents,
-                tax_cents: line.tax_cents,
-                withholding_cents: line.withholding_cents,
-                pending: line.price_pending,
-            })
-            .collect(),
+        rows: invoice.lines.iter().cloned().map(Row::from).collect(),
         show_prices: true,
         totals: Some((
             invoice.taxable_base_cents,
@@ -208,12 +224,12 @@ fn commercial_sheet(data: &CommercialDocumentPdfData) -> Result<Sheet, String> {
     let number = doc.display_number.as_deref().unwrap_or("borrador");
     let (heading, heading_size, mut subtitle) = match doc.kind.as_str() {
         // La proforma lo dice en grande en la cabecera; el número va debajo.
-        "proforma" => (
+        crate::db::PROFORMA => (
             "Factura proforma · sin valor fiscal".to_string(),
             18.0,
             vec![number.to_string()],
         ),
-        "quote" => (format!("Presupuesto {number}"), 20.0, Vec::new()),
+        crate::db::QUOTE => (format!("Presupuesto {number}"), 20.0, Vec::new()),
         _ => (format!("Albarán {number}"), 20.0, Vec::new()),
     };
     subtitle.push("Documento sin valor fiscal".to_string());
@@ -224,45 +240,38 @@ fn commercial_sheet(data: &CommercialDocumentPdfData) -> Result<Sheet, String> {
     if let Some(delivery_date) = &doc.delivery_date {
         details.push(format!("Fecha de entrega: {}", spanish_date(delivery_date)));
     }
-    let rows = data
-        .document
-        .lines
-        .iter()
-        .map(|item| {
-            let built = build_line(item.line.clone(), false)?;
-            Ok(Row {
-                description: built.description,
-                quantity: built.quantity,
-                unit_price_cents: built.unit_price_cents,
-                discount_bp: built.discount_rate_basis_points.into(),
-                tax_bp: built.tax_rate_basis_points.into(),
-                withholding_bp: built.withholding_rate_basis_points.into(),
-                amount_cents: built.taxable_base_cents,
-                tax_cents: built.tax_cents,
-                withholding_cents: built.withholding_cents,
-                pending: false,
-            })
+    // Mismo cálculo que el total guardado: IVA sobre la base de cada grupo, no línea a línea.
+    let rows = build_lines(
+        data.document
+            .lines
+            .iter()
+            .map(|item| item.line.clone())
+            .collect(),
+        false,
+    )?
+    .into_iter()
+    // Un documento comercial nunca sale «pendiente de precio».
+    .map(|built| {
+        Row::from(InvoicePdfLine {
+            price_pending: false,
+            ..built.into()
         })
-        .collect::<Result<Vec<_>, String>>()?;
+    })
+    .collect::<Vec<_>>();
+    let p = &data.parties;
     Ok(Sheet {
         heading,
         heading_size,
         subtitle,
-        parties: [
-            Party {
-                label: "EMISOR",
-                name: data.company_legal_name.clone(),
-                tax_id: data.company_tax_id.clone(),
-                address: data.company_address.clone(),
-            },
-            Party {
-                label: "CLIENTE",
-                name: data.customer_display_name.clone(),
-                tax_id: data.customer_tax_id.clone(),
-                address: data.customer_address.clone(),
-            },
-        ],
-        logo: load_logo(data.company_logo_path.as_deref()),
+        parties: parties(
+            [&p.company_legal_name, &p.company_tax_id, &p.company_address],
+            [
+                &p.customer_display_name,
+                &p.customer_tax_id,
+                &p.customer_address,
+            ],
+        ),
+        logo: load_logo(p.company_logo_path.as_deref()),
         details,
         rows,
         show_prices: doc.show_prices,
@@ -368,46 +377,37 @@ fn render(sheet: &Sheet) -> Vec<u8> {
         y: TOP,
     };
 
-    // Cabecera: logo a la izquierda y QR (emitidas) a la derecha.
+    // Cabecera. Con QR (emitidas): QR arriba a la izquierda y logo a la derecha, como en
+    // `DocPreview`; título y datos debajo de ambos. Sin QR: logo a la izquierda.
     let mut header_bottom = TOP;
     if let Some(logo) = &sheet.logo {
         let scale = (LOGO_MAX_W / logo.width as f64).min(LOGO_MAX_H / logo.height as f64);
         let (w, h) = (logo.width as f64 * scale, logo.height as f64 * scale);
-        let draw = format!(
-            "q {w:.2} 0 0 {h:.2} {LEFT:.2} {:.2} cm /Im1 Do Q\n",
-            TOP - h
-        );
+        let x = if sheet.qr.is_some() { RIGHT - w } else { LEFT };
+        let draw = format!("q {w:.2} 0 0 {h:.2} {x:.2} {:.2} cm /Im1 Do Q\n", TOP - h);
         pages.current().push_str(&draw);
         header_bottom = TOP - h - 14.0;
     }
-    let mut right_bottom = TOP;
     if let Some((matrix, env)) = &sheet.qr {
-        let (x, y) = (QR_RIGHT - QR_SIZE, QR_TOP - QR_SIZE);
-        push_qr(pages.current(), x, y, matrix);
-        pages.text(QR_RIGHT - 172.0, y - 8.0, 6.5, false, VERIFACTU_LEGEND);
-        right_bottom = y - 8.0;
+        pages.text(LEFT, TOP - QR_TEXT_SIZE, QR_TEXT_SIZE, true, QR_LABEL);
+        let side = qr_side(matrix.len()).2;
+        let y = TOP - QR_TEXT_SIZE - 4.0 - side;
+        push_qr(pages.current(), LEFT, y, matrix);
+        let mut bottom = y - QR_TEXT_SIZE - 2.0;
+        pages.text(LEFT, bottom, QR_TEXT_SIZE, false, VERIFACTU_LEGEND);
         if *env == QrEnvironment::Test {
-            pages.text(
-                QR_RIGHT - 172.0,
-                y - 17.0,
-                6.5,
-                false,
-                "Entorno de pruebas AEAT",
-            );
-            right_bottom = y - 17.0;
+            bottom -= 11.0;
+            pages.text(LEFT, bottom, 7.5, false, "Entorno de pruebas AEAT");
         }
+        header_bottom = header_bottom.min(bottom - 14.0);
     }
     let mut y = header_bottom - sheet.heading_size;
-    // Sin QR el título va a la derecha, como en `DocPreview`; con QR, bajo el logo.
+    // Sin QR y con logo el título va a la derecha, como en `DocPreview`; si no, debajo.
     let title_right = sheet.qr.is_none() && sheet.logo.is_some();
     if title_right {
         y = TOP - sheet.heading_size;
     }
-    let max_title = if sheet.qr.is_some() {
-        380.0
-    } else {
-        RIGHT - LEFT
-    };
+    let max_title = RIGHT - LEFT;
     let mut size = sheet.heading_size;
     while text_width(&sheet.heading, size) > max_title && size > 10.0 {
         size -= 1.0;
@@ -427,7 +427,7 @@ fn render(sheet: &Sheet) -> Vec<u8> {
     }
 
     // Emisor y cliente en dos columnas.
-    let top = y.min(header_bottom).min(right_bottom) - 30.0;
+    let top = y.min(header_bottom) - 30.0;
     let mut lowest = top;
     for (index, party) in sheet.parties.iter().enumerate() {
         let x = LEFT + index as f64 * 262.0;
@@ -513,10 +513,19 @@ fn render(sheet: &Sheet) -> Vec<u8> {
     // Totales con IVA e IRPF desglosados por tipo.
     if let Some((base, withholding, total)) = sheet.totals {
         let mut taxes: BTreeMap<i64, i64> = BTreeMap::new();
+        let mut surcharges: BTreeMap<i64, i64> = BTreeMap::new();
+        let mut not_taxed: BTreeMap<VatTreatment, i64> = BTreeMap::new();
         let mut withholdings: BTreeMap<i64, i64> = BTreeMap::new();
         for row in &sheet.rows {
             if !row.is_text() {
-                *taxes.entry(row.tax_bp).or_default() += row.tax_cents;
+                if row.treatment == VatTreatment::S1 {
+                    *taxes.entry(row.tax_bp).or_default() += row.tax_cents;
+                } else {
+                    *not_taxed.entry(row.treatment).or_default() += row.amount_cents;
+                }
+                if row.surcharge_cents != 0 {
+                    *surcharges.entry(row.surcharge_bp).or_default() += row.surcharge_cents;
+                }
                 if row.withholding_cents != 0 {
                     *withholdings.entry(row.withholding_bp).or_default() += row.withholding_cents;
                 }
@@ -528,6 +537,21 @@ fn render(sheet: &Sheet) -> Vec<u8> {
                 .iter()
                 .map(|(bp, cents)| (format!("IVA {}", rate(*bp)), money(*cents), false)),
         );
+        lines.extend(surcharges.iter().map(|(bp, cents)| {
+            (
+                format!("Recargo de equivalencia {}", rate(*bp)),
+                money(*cents),
+                false,
+            )
+        }));
+        // Base de cada operación sin cuota, con la mención que exige el RD 1619/2012 art. 6.1.j y m.
+        lines.extend(not_taxed.iter().map(|(treatment, base)| {
+            (
+                treatment_mention(*treatment).to_string(),
+                money(*base),
+                false,
+            )
+        }));
         lines.extend(
             withholdings
                 .iter()
@@ -574,7 +598,7 @@ fn render(sheet: &Sheet) -> Vec<u8> {
 
     // Pie de cada página.
     let count = pages.pages.len();
-    for index in 0..count {
+    for (index, page) in pages.pages.iter_mut().enumerate() {
         let mut footer = Pages {
             pages: vec![String::new()],
             y: 0.0,
@@ -595,21 +619,31 @@ fn render(sheet: &Sheet) -> Vec<u8> {
         );
         footer.gray(0.0);
         let text = footer.pages.remove(0);
-        pages.pages[index].push_str(&text);
+        page.push_str(&text);
     }
     build_pdf(&pages.pages, sheet.logo.as_ref())
 }
 
-/// Módulos oscuros del QR como rectángulos negros; (x, y) es la esquina inferior izquierda.
+/// (lado del módulo, margen en blanco, lado total) en puntos para `modules` por lado:
+/// símbolo de 32 mm salvo que el conjunto pasara de 40 mm; margen de 4 módulos y nunca
+/// menos de `QR_MIN_BLANK`.
+fn qr_side(modules: usize) -> (f64, f64, f64) {
+    let n = modules as f64;
+    let cell = (QR_SYMBOL / n).min(QR_MAX / (n + 2.0 * QR_QUIET));
+    let quiet = (QR_QUIET * cell).max(QR_MIN_BLANK);
+    (cell, quiet, cell * n + 2.0 * quiet)
+}
+
+/// Módulos oscuros del QR como rectángulos negros con su zona de silencio; (x, y) es la
+/// esquina inferior izquierda del conjunto.
 fn push_qr(content: &mut String, x: f64, y: f64, matrix: &[Vec<bool>]) {
-    // Zona de silencio de 4 módulos por lado (ISO/IEC 18004).
-    let cell = QR_SIZE / (matrix.len() as f64 + 8.0);
+    let (cell, quiet, side) = qr_side(matrix.len());
     content.push_str("0 g\n");
     for (row, modules) in matrix.iter().enumerate() {
         for (col, dark) in modules.iter().enumerate() {
             if *dark {
-                let cx = x + (col as f64 + 4.0) * cell;
-                let cy = y + QR_SIZE - (row as f64 + 5.0) * cell;
+                let cx = x + quiet + col as f64 * cell;
+                let cy = y + side - quiet - (row as f64 + 1.0) * cell;
                 content.push_str(&format!("{cx:.3} {cy:.3} {cell:.3} {cell:.3} re\n"));
             }
         }
@@ -788,6 +822,23 @@ fn money(cents: i64) -> String {
     format!("{sign}{grouped},{:02} €", abs % 100)
 }
 
+/// Mención en factura de las líneas sin cuota repercutida: «inversión del sujeto pasivo»
+/// (RD 1619/2012 art. 6.1.m) y referencia al precepto de exención (art. 6.1.j).
+fn treatment_mention(treatment: VatTreatment) -> &'static str {
+    match treatment {
+        VatTreatment::S1 => "IVA",
+        VatTreatment::S2 => "Inversión del sujeto pasivo",
+        VatTreatment::E1 => "Exenta art. 20 Ley IVA",
+        VatTreatment::E2 => "Exenta art. 21 Ley IVA",
+        VatTreatment::E3 => "Exenta art. 22 Ley IVA",
+        VatTreatment::E4 => "Exenta arts. 23 y 24 Ley IVA",
+        VatTreatment::E5 => "Exenta art. 25 Ley IVA",
+        VatTreatment::E6 => "Operación exenta",
+        VatTreatment::N1 => "No sujeta arts. 7 o 14 Ley IVA",
+        VatTreatment::N2 => "No sujeta (localización)",
+    }
+}
+
 /// `21 %`, `10,5 %`.
 fn rate(basis_points: i64) -> String {
     let text = format!("{:.2}", basis_points as f64 / 100.0).replace('.', ",");
@@ -802,17 +853,10 @@ fn optional_rate(basis_points: i64) -> String {
     }
 }
 
-/// ISO o RFC 3339 → `dd/mm/aaaa`; si no se entiende, tal cual.
-fn spanish_date(value: &str) -> String {
-    chrono::NaiveDate::parse_from_str(value.get(..10).unwrap_or(value), "%Y-%m-%d")
-        .map(|date| date.format("%d/%m/%Y").to_string())
-        .unwrap_or_else(|_| value.to_string())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::db::{InvoicePdfData, InvoicePdfLine};
+    use std::path::PathBuf;
 
     pub(crate) fn sample_invoice() -> InvoicePdfData {
         InvoicePdfData {
@@ -822,6 +866,7 @@ pub(crate) mod tests {
             company_tax_id: "B00000000".to_string(),
             customer_display_name: "Cliente".to_string(),
             customer_tax_id: "00000000T".to_string(),
+            customer_country_code: "ES".to_string(),
             fiscal_year: 2026,
             series: "A".to_string(),
             number: Some(1),
@@ -832,6 +877,8 @@ pub(crate) mod tests {
             total_cents: 12_100,
             fiscal_hash: Some("hash".to_string()),
             issued_at: Some("2026-05-28T00:00:00Z".to_string()),
+            num_serie: Some("A-1".to_string()),
+            record_generated_at: Some("2026-05-28T00:00:05Z".to_string()),
             lines: vec![InvoicePdfLine {
                 description: "Servicio".to_string(),
                 quantity: 1,
@@ -852,6 +899,132 @@ pub(crate) mod tests {
         (target, target_str)
     }
 
+    /// Contenido de la primera página de una factura emitida.
+    fn first_page(invoice: &InvoicePdfData, env: QrEnvironment) -> String {
+        let bytes = render(&invoice_sheet(invoice, env).expect("sheet"));
+        String::from_utf8(bytes).expect("ASCII PDF")
+    }
+
+    /// (x mínima, y máxima, lado del símbolo, lado del módulo) de los módulos del QR, en pt.
+    fn qr_box(page: &str) -> (f64, f64, f64, f64) {
+        let start = page
+            .find("(QR tributario:) Tj\nET\n0 g\n")
+            .expect("QR label")
+            + 27;
+        let end = start + page[start..].find("f\n").expect("QR fill");
+        let rects: Vec<Vec<f64>> = page[start..end]
+            .lines()
+            .map(|l| l.split(' ').take(4).map(|n| n.parse().unwrap()).collect())
+            .collect();
+        let cell = rects[0][2];
+        let min_x = rects.iter().map(|r| r[0]).fold(f64::MAX, f64::min);
+        let max_x = rects.iter().map(|r| r[0] + cell).fold(f64::MIN, f64::max);
+        let max_y = rects.iter().map(|r| r[1] + cell).fold(f64::MIN, f64::max);
+        (min_x, max_y, max_x - min_x, cell)
+    }
+
+    #[test]
+    fn qr_is_top_left_with_label_legend_and_size_in_range() {
+        let mut long = sample_invoice();
+        long.series = "S".repeat(55); // numserie de 60 caracteres, el máximo del registro.
+        for invoice in [sample_invoice(), long] {
+            for env in [QrEnvironment::Test, QrEnvironment::Production] {
+                let page = first_page(&invoice, env);
+                let (x, top, symbol, cell) = qr_box(&page);
+                let mm = |pt: f64| pt / MM;
+                let quiet = x - LEFT;
+                // Orden 21.1: 30–40 mm; también el conjunto con zona de silencio.
+                assert!((30.0..=40.0).contains(&mm(symbol)), "symbol {}", mm(symbol));
+                assert!(mm(symbol + 2.0 * quiet) <= 40.0 + 1e-6);
+                // Zona en blanco ≥ 2 mm y ≥ 4 módulos alrededor.
+                assert!(
+                    mm(quiet) >= 2.0 && quiet >= 4.0 * cell - 0.01,
+                    "quiet {quiet}"
+                );
+                // Arriba a la izquierda: en el margen izquierdo y bajo «QR tributario:».
+                assert!(x < LEFT + 15.0, "x {x}");
+                assert!(top < TOP - QR_TEXT_SIZE && top > TOP - 30.0, "top {top}");
+                assert!(page.contains("BT\n/F2 12 Tf\n40.00 790.00 Td\n(QR tributario:) Tj"));
+                // Orden 20.1.b y DocQR apdo. 3: leyenda justo bajo el QR, a 12 pt.
+                let legend = "/F1 12 Tf\n40.00 ";
+                let at = page.find("(Factura verificable en la sede electr\\363nica de la AEAT)");
+                let legend_at = page[..at.expect("legend")].rfind(legend).expect("9 pt");
+                let legend_y: f64 = page[legend_at + legend.len()..]
+                    .split(' ')
+                    .next()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!(legend_y < top - symbol, "legend below QR");
+                assert_eq!(page.matches("(QR tributario:) Tj").count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn qr_texts_are_not_smaller_than_any_invoice_data() {
+        // DocQR v0.5.0 apdo. 3: «QR tributario:» y la leyenda, iguales o mayores que el resto
+        // de datos de la factura. Solo el título («Factura») queda por encima.
+        let page = first_page(&sample_invoice(), QrEnvironment::Production);
+        let size_of = |text: &str| -> f64 {
+            let at = page.find(&format!("({text}) Tj")).expect(text);
+            let tf = page[..at].rfind(" Tf\n").expect("Tf");
+            page[..tf].rsplit(' ').next().unwrap().parse().unwrap()
+        };
+        let max_data = page
+            .split(" Tf\n")
+            .filter_map(|s| s.rsplit(' ').next()?.parse::<f64>().ok())
+            .filter(|size| *size < size_of("Factura"))
+            .fold(0.0, f64::max);
+        assert!(size_of("QR tributario:") >= max_data, "max data {max_data}");
+        let legend = "Factura verificable en la sede electr\\363nica de la AEAT";
+        assert!(size_of(legend) >= max_data, "max data {max_data}");
+        // La leyenda cabe en una línea dentro de los márgenes.
+        assert!(LEFT + text_width(VERIFACTU_LEGEND, QR_TEXT_SIZE) < RIGHT);
+    }
+
+    #[test]
+    fn qr_side_stays_within_30_and_40_mm_for_every_url_sized_version() {
+        // La URL más corta posible ya pasa de 42 bytes (máximo de la versión 3, nivel M).
+        assert!(
+            "https://prewww2.aeat.es/wlpl/TIKE-CONT/ValidarQR?nif=&numserie=&fecha=&importe=".len()
+                > 42
+        );
+        for version in 4..=40 {
+            let modules = 17 + 4 * version;
+            let (cell, quiet, side) = qr_side(modules);
+            let symbol = cell * modules as f64 / MM;
+            assert!((30.0..=40.0).contains(&symbol), "v{version}: {symbol}");
+            assert!(side / MM <= 40.0 + 1e-9);
+            assert!(quiet / MM >= 2.0 && quiet >= 4.0 * cell - 1e-9);
+        }
+    }
+
+    #[test]
+    fn prints_surcharge_and_legal_mentions_of_untaxed_lines() {
+        let (target, target_str) = temp_target();
+        let mut invoice = sample_invoice();
+        invoice.lines[0].surcharge_rate_basis_points = 520;
+        invoice.lines[0].surcharge_cents = 520;
+        invoice.lines.push(InvoicePdfLine {
+            description: "Obra".to_string(),
+            quantity: 1,
+            unit_price_cents: 5_000,
+            taxable_base_cents: 5_000,
+            vat_treatment: VatTreatment::S2,
+            ..Default::default()
+        });
+        write_invoice_pdf(&target_str, &invoice, QrEnvironment::Test).expect("pdf");
+        let text = String::from_utf8(std::fs::read(&target).expect("read")).expect("ASCII PDF");
+        assert!(text.contains("(Recargo de equivalencia 5,2 %) Tj"));
+        assert!(text.contains("(Inversi\\363n del sujeto pasivo) Tj"));
+        assert!(
+            !text.contains("(IVA 0 %) Tj"),
+            "S2 no suma una fila de IVA al 0 %"
+        );
+        std::fs::remove_file(target).expect("cleanup");
+    }
+
     #[test]
     fn writes_minimal_pdf() {
         let (target, target_str) = temp_target();
@@ -869,6 +1042,7 @@ pub(crate) mod tests {
 
         let mut draft = invoice;
         draft.number = None;
+        draft.num_serie = None;
         draft.issued_at = None;
         draft.status = "Draft".to_string();
         draft.fiscal_hash = None;

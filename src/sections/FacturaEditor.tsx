@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n/es";
-import { invoiceDate, todayIso } from "../lib/invoiceDate";
+import { invoiceDate, localRfc3339, todayIso } from "../lib/invoiceDate";
 import { formatCents } from "../lib/moneyFormat";
 import { invoiceNumber } from "../lib/numberProposal";
 import { recurringOrigin } from "../lib/periods";
@@ -84,6 +84,7 @@ export function FacturaEditor({ m, route }: Ctx) {
     go(target);
   }, [m.issued]);
 
+  // Hasta que el borrador pedido esté en el editor no se pinta: se vería el anterior o uno en blanco.
   if (editId && m.draft?.id !== editId) {
     if (notDraft)
       return <EmptyState text={t("editor.soloBorradores")} action={<a className="bdr-btn bdr-btn--secondary" href={href({ section: "facturas", id: editId })}>{t("editor.verFactura")}</a>} />;
@@ -117,7 +118,7 @@ export function FacturaEditor({ m, route }: Ctx) {
         />
         {m.pricePending > 0 ? <Callout tone="warn" title={pendingTitle}>{t("editor.pendientesAyuda")}</Callout> : null}
         <div className="cf-form-grid">
-          <Field label={t("facturas.cliente")} help={<a href="#/clientes/nuevo">{t("acciones.nuevoCliente")}</a>}>
+          <Field label={t("facturas.cliente")} help={<a href={href({ section: "clientes", id: "nuevo" })}>{t("acciones.nuevoCliente")}</a>}>
             <Select value={m.customer?.id ?? ""} onChange={(e) => m.selectCustomer(e.target.value)} disabled={m.customers.length === 0}>
               {m.customers.length === 0 ? <option value="">{t("editor.sinClientes")}</option> : null}
               {m.customers.map((item) => (
@@ -137,6 +138,7 @@ export function FacturaEditor({ m, route }: Ctx) {
               ))}
             </Select>
           </Field>
+          {/* No editable: la fecha de expedición es la del momento de emitir (`localRfc3339`). */}
           <Field label={t("facturas.fecha")} help={t("editor.fechaAyuda")}>
             <DateInput value={todayIso()} disabled readOnly />
           </Field>
@@ -162,7 +164,7 @@ export function FacturaEditor({ m, route }: Ctx) {
         caption={t("preview.caption")}
         title={t("preview.factura")}
         number={null}
-        date={invoiceDate(new Date().toISOString())}
+        date={invoiceDate(localRfc3339())}
         issuer={partyOf(m.company)}
         customer={partyOf(m.customer)}
         logo={m.company?.logo_path}

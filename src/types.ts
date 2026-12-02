@@ -39,6 +39,8 @@ export type Customer = {
   municipality: string;
   province: string;
   country_code: string;
+  /** N2: clave L7 de `IDOtro` (02 NIF-IVA … 07 No censado); vacío o null = NIF español. */
+  id_type?: string | null;
   updated_at?: string;
 };
 export type Product = {
@@ -55,7 +57,10 @@ export type Product = {
   active: boolean;
   updated_at: string;
 };
+/** `tax_cents` = IVA repercutido + recargo de equivalencia (`CuotaTotal` del registro). */
 export type InvoiceTotals = { taxable_base_cents: number; tax_cents: number; withholding_cents: number; total_cents: number };
+/** N3: calificación de la línea (listas L9/L10 de la Orden HAC/1177/2024); por defecto S1. */
+export type VatTreatment = "S1" | "S2" | "E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "N1" | "N2";
 /** Línea tal como la devuelve Rust (importes calculados en céntimos). */
 export type InvoiceLine = {
   id?: string;
@@ -68,6 +73,10 @@ export type InvoiceLine = {
   taxable_base_cents?: number;
   /** R2 (D8): línea de albarán sin precio; la emisión se bloquea mientras siga a 0 €. */
   price_pending?: boolean | null;
+  /** N3: Rust omite S1 y el recargo 0 (valores por defecto). */
+  vat_treatment?: VatTreatment | null;
+  surcharge_rate_basis_points?: number | null;
+  surcharge_cents?: number | null;
 };
 /** Factura completa (`invoice_draft_create`, `invoice_issue`, `commercial_document_to_invoice_draft`). */
 export type Invoice = {
@@ -77,6 +86,8 @@ export type Invoice = {
   fiscal_year?: number;
   series: string;
   number?: number | null;
+  /** `NumSerieFactura` fijado por Rust al emitir (mismo texto en XML, QR y PDF). */
+  num_serie?: string | null;
   kind?: string;
   status?: string;
   lines?: InvoiceLine[];
@@ -141,6 +152,7 @@ export type InvoiceSummary = {
   customer_id: string;
   series: string;
   number?: number | null;
+  num_serie?: string | null;
   kind: string;
   status: string;
   rectifies_invoice_id?: string | null;
@@ -177,6 +189,8 @@ type FiscalCompanyChainHead = {
 export type FiscalChainVerification = {
   valid: boolean;
   total_records: number;
+  /** Eventos de `audit_events` verificados; sus incidencias llevan código `AUDIT_*`. */
+  audit_total_events: number;
   issue_count: number;
   last_hash_by_company: FiscalCompanyChainHead[];
   issues: FiscalChainIssue[];
@@ -189,7 +203,7 @@ export type RectificationAdvice = {
   notes: string[];
   warnings: string[];
 };
-export type BackupResult = { target_path: string; status: string; notes: string[] };
+export type BackupResult = ExportResult;
 /** F3: `status` = validated-only · restored · rolled_back; `safety_backup_path` y `chain_ok` tras restaurar. */
 export type BackupRestoreResult = {
   source_path: string;
@@ -206,6 +220,8 @@ export type AppDefaults = {
   generated_at: string;
   notes: string[];
 };
+/** S3: entorno de envío a la AEAT (y del QR tributario). */
+export type SendingEnvironment = "test" | "production";
 export type AppSettings = {
   export_dir?: string | null;
   default_territory_flags: string[];
@@ -214,7 +230,10 @@ export type AppSettings = {
   /** F3 (ADR-002): dónde se guarda la contraseña del certificado. Por defecto, solo en memoria. */
   certificate_password_mode?: CertificatePasswordMode;
   /** F3: entorno del QR tributario del PDF. */
-  qr_environment?: "test" | "production";
+  qr_environment?: SendingEnvironment;
+  /** S3: envío real a la AEAT (apagado por defecto) y entorno de envío. */
+  aeat_sending_enabled?: boolean;
+  verifactu_environment?: SendingEnvironment;
   updated_at: string;
 };
 export type CertificatePasswordMode = "session" | "keychain" | "env";
@@ -223,6 +242,8 @@ export type NextNumberPreview = {
   fiscal_year: number;
   series: string;
   next_number: number;
+  /** Número formateado por Rust con la configuración de la serie. */
+  preview: string;
   source: string;
 };
 export type InvoiceLineForm = {
@@ -235,6 +256,9 @@ export type InvoiceLineForm = {
   withholding_rate_percent: string;
   /** R2 (D8): viene marcada de Rust; se reenvía tal cual (al poner precio, Rust la borra). */
   price_pending?: boolean | null;
+  /** N3: vacío = S1; recargo vacío = sin recargo de equivalencia. */
+  vat_treatment?: VatTreatment;
+  surcharge_rate_percent?: string;
 };
 export type InvoiceLineInput = {
   description: string;
@@ -244,6 +268,8 @@ export type InvoiceLineInput = {
   tax_rate_basis_points: number;
   withholding_rate_basis_points: number | null;
   price_pending?: boolean | null;
+  vat_treatment?: VatTreatment | null;
+  surcharge_rate_basis_points?: number | null;
 };
 export type CompanyForm = Omit<Company, "id" | "created_at" | "logo_path">;
 export type CustomerForm = Omit<Customer, "id" | "updated_at">;
@@ -286,25 +312,24 @@ export type SubmitPreflight = {
   certificate_expires_at?: string | null;
   certificate_expires_in_days?: number | null;
 };
-/** Respuesta AEAT interpretada por el sidecar y guardada como evidencia. */
-export type VerifactuSubmission = {
-  invoice_id: string;
-  export_id: string;
-  submission_id: string | null;
-  xml_sha256: string;
-  endpoint_name: string;
-  operation: string;
-  status: "accepted" | "accepted_with_errors" | "rejected" | "transport_error";
-  http_status: number | null;
-  csv: string | null;
-  estado_envio: string | null;
-  estado_registro: string | null;
-  codigo_error: string | null;
-  descripcion_error: string | null;
-  tiempo_espera_envio_seconds: number | null;
-  soap_fault: string | null;
-  external_call_performed: boolean;
+/** Resultado de un envío a la AEAT tal como lo guarda el sidecar. */
+export type SubmissionStatus = "accepted" | "accepted_with_errors" | "rejected" | "transport_error";
+
+/** S4: estado de la cola de remisión (`remision_run`, `remision_status`). */
+export type RemisionStatus = {
+  pending: number;
+  oldest_pending_at: string | null;
+  last_attempt_at: string | null;
+  /** UTC: primer momento en que la AEAT deja volver a enviar. */
+  next_attempt_at: string | null;
+  last_error: string | null;
+  sending_enabled: boolean;
+  /** Había otra vuelta en curso: esta no envió nada. */
+  busy: boolean;
 };
+
+/** S1: un `CodigoErrorRegistro` con su descripción. */
+export type AeatError = { codigo: string | null; descripcion: string | null };
 
 /** F3: fila de `verifactu_submissions` (`verifactu_submission_list`), también `transport_error`. */
 export type VerifactuSubmissionSummary = {
@@ -313,7 +338,7 @@ export type VerifactuSubmissionSummary = {
   fiscal_export_id: string;
   endpoint_name: string;
   xml_sha256: string;
-  status: VerifactuSubmission["status"];
+  status: SubmissionStatus;
   csv: string | null;
   estado_envio: string | null;
   estado_registro: string | null;
@@ -321,15 +346,32 @@ export type VerifactuSubmissionSummary = {
   descripcion_error: string | null;
   tiempo_espera_envio_seconds: number | null;
   submitted_at: string;
+  http_status?: number | null;
+  soap_fault?: string | null;
+  errores?: AeatError[];
 };
 
-/** Puertos SOAP del WSDL VERI*FACTU (ids técnicos; los nombres visibles están en i18n). */
-export const VERIFACTU_ENDPOINTS = [
-  "SistemaVerifactuPruebas",
-  "SistemaVerifactuSelloPruebas",
-  "SistemaVerifactu",
-  "SistemaVerifactuSello",
-] as const;
+/** S1b: rechazo de la última anulación (`invoice_anulacion_rejection`). */
+export type AnulacionRejection = {
+  submission_id: string;
+  submitted_at: string;
+  codigo_error: string | null;
+  descripcion_error: string | null;
+  errores: AeatError[];
+  /** La AEAT dice que el alta no consta: se propone `SinRegistroPrevio=S` (decisión 12.2). */
+  propose_sin_registro_previo: boolean;
+};
+
+/** Puertos SOAP del WSDL VERI*FACTU (ids técnicos; los nombres visibles están en i18n) por tipo de
+ *  certificado (persona o sello). El entorno se elige aparte (S3). */
+export const VERIFACTU_ENDPOINTS = ["SistemaVerifactuPruebas", "SistemaVerifactuSelloPruebas"] as const;
+
+/** Puerto real según el entorno; espejo de `AppSettings::effective_endpoint` en Rust. */
+export function effectiveEndpoint(name: string, environment: SendingEnvironment): string {
+  const sello = name.includes("Sello");
+  if (environment === "production") return sello ? "SistemaVerifactuSello" : "SistemaVerifactu";
+  return sello ? "SistemaVerifactuSelloPruebas" : "SistemaVerifactuPruebas";
+}
 
 /* --- F4: documentos comerciales (docs/ESPEC_DOCUMENTOS_Y_RECURRENTES.md §3–§4) --- */
 export type CommercialKind = "quote" | "proforma" | "delivery_note";
@@ -399,18 +441,10 @@ export type RecurringInvoice = {
   updated_at: string;
 };
 /** Entrada de `recurring_save` / `recurring_preview`: sin `id` crea; con `id` actualiza. */
-export type RecurringInput = {
-  id?: string;
-  company_id: string;
-  customer_id: string;
-  label: string;
-  series_code: string;
-  frequency: Frequency;
-  day_of_period: number;
-  start_date: string;
-  end_date?: string | null;
-  template: { lines: InvoiceLineInput[]; notes: string };
-};
+export type RecurringInput = Pick<
+  RecurringInvoice,
+  "company_id" | "customer_id" | "label" | "series_code" | "frequency" | "day_of_period" | "start_date" | "template"
+> & { id?: string; end_date?: string | null };
 export type RecurringRun = { period_key: string; run_date: string; total_cents: number };
 export type RecurringGenerateResult = { created: string[]; skipped: string[] };
 
@@ -429,14 +463,6 @@ export type InvoiceFilterForm = {
 };
 
 /** Formulario de configuración de serie. */
-export type SeriesForm = {
-  label: string;
-  series_code: string;
-  fiscal_year: number;
-  include_year: boolean;
-  separator: string;
-  padding: number;
-  next_number: number;
-};
+export type SeriesForm = Pick<InvoiceSeriesConfig, "label" | "series_code" | "fiscal_year" | "include_year" | "separator" | "padding" | "next_number">;
 
 export const PAGE_SIZE = 25;

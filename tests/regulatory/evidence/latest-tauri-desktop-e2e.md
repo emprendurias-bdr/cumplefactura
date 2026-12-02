@@ -1,9 +1,9 @@
 # CumpleFactura Tauri desktop E2E
 
-- Generated: 2026-06-28T19:23:08.962Z
+- Generated: 2026-11-30T17:26:04.628Z
 - Status: passed
 - Mode: real
-- Release exe: `C:\07 DESARROLLO\apps\CumpleFactura\src-tauri\target\release\cumplefactura.exe`
+- Release exe: `C:\07 DESARROLLO\apps\CumpleFactura\.worktrees\_target_f2a\release\cumplefactura.exe`
 
 ## Checks
 
@@ -14,10 +14,10 @@
 - ui_text_detected: true
 - real_rust_commands_executed: true
 - verifactu_xml_exported: true
-- submission_prepared: true
+- sidecar_preflight_executed: true
 
 ## Limits
 
-- Real mode launches the release executable via tauri-driver and Microsoft Edge WebDriver.
-- It executes local UI events that call real Rust/Tauri commands for company, customer, draft, issue, VERI*FACTU XML export and local signature/submission preparation.
+- Real mode launches the release executable via tauri-driver and the platform WebDriver (msedgedriver on Windows, WebKitWebDriver on Linux).
+- It executes local UI events that call real Rust/Tauri commands for company, customer, draft, issue, VERI*FACTU XML export and a sidecar preflight that launches the real sidecar process.
 - It performs no AEAT call and uses no secrets.

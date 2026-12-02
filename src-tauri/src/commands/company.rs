@@ -5,7 +5,7 @@ use crate::domain::company::{
     Company, CompanyInput, CompanyUpdateInput, InvoiceSeriesConfig, InvoiceSeriesConfigInput,
 };
 use crate::domain::require;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 /// Alta de empresa (valida dominio → insert SQLite).
 #[tauri::command]
@@ -13,7 +13,10 @@ pub fn company_create(state: State<'_, AppState>, input: CompanyInput) -> Result
     input.validate()?;
     let company = Company::from_input(input);
     let conn = state.lock()?;
-    db::insert_company(&conn, &company)?;
+    db::audited(&conn, |tx| {
+        db::insert_company(tx, &company)?;
+        db::audit_change(tx, "company", &company.id, "company_created", &company)
+    })?;
     Ok(company)
 }
 
@@ -24,7 +27,11 @@ pub fn company_update(
     input: CompanyUpdateInput,
 ) -> Result<Company, String> {
     let conn = state.lock()?;
-    db::update_company(&conn, &input)
+    db::audited(&conn, |tx| {
+        let company = db::update_company(tx, &input)?;
+        db::audit_change(tx, "company", &company.id, "company_updated", &company)?;
+        Ok(company)
+    })
 }
 
 /// Listado resumen de empresas.
@@ -41,6 +48,7 @@ pub fn company_series_configure(
     input: InvoiceSeriesConfigInput,
 ) -> Result<InvoiceSeriesConfig, String> {
     let mut conn = state.lock()?;
+    // La propia transacción de `upsert_invoice_series_config` guarda el evento.
     db::upsert_invoice_series_config(&mut conn, input)
 }
 
@@ -66,12 +74,9 @@ pub fn company_logo_set(
 ) -> Result<String, String> {
     require("company_id", &company_id)?;
     require("source_path", &source_path)?;
-    let logos_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("app data dir error: {err}"))?
-        .join("logos");
+    let logos_dir = db::app_data_dir(&app)?.join("logos");
     let mut conn = state.lock()?;
+    // `set_company_logo` ya guarda `company_logo_set` en su transacción.
     db::set_company_logo(
         &mut conn,
         &company_id,
@@ -84,5 +89,6 @@ pub fn company_logo_set(
 pub fn company_logo_clear(state: State<'_, AppState>, company_id: String) -> Result<(), String> {
     require("company_id", &company_id)?;
     let mut conn = state.lock()?;
+    // `clear_company_logo` ya guarda `company_logo_cleared` en su transacción.
     db::clear_company_logo(&mut conn, &company_id)
 }

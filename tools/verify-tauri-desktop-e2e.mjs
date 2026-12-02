@@ -1,16 +1,38 @@
-// Desktop E2E preflight (real WebDriver opt-in via CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL=1).
+// E2E de escritorio Tauri (paso tauri_desktop_e2e del gate, que lo lanza en modo real).
+//
+// Qué comprueba: en modo preflight (por defecto), que existen el exe de release, tauri-driver y
+//   el WebDriver nativo (msedgedriver en Windows, que se descarga con el paquete edgedriver;
+//   WebKitWebDriver en Linux). En modo real, además abre la app con WebDriver sobre una base
+//   nueva en una carpeta temporal y recorre primer arranque, cliente, factura, XML y la
+//   comprobación previa con el sidecar real (sin certificado ni --allow-aeat: no llama a la AEAT).
+//   Escribe latest-tauri-desktop-e2e.json/.md (y .png en modo real).
+// Cómo se ejecuta: `npm run validate:tauri-desktop-e2e`, tras `npm run tauri:build`.
+// Variables de entorno: CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL=1 (modo real),
+//   CUMPLEFACTURA_DESKTOP_APP (otro exe), CUMPLEFACTURA_TAURI_DRIVER_PORT (4444 por defecto),
+//   CARGO_TARGET_DIR (carpeta del exe de release).
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { download as downloadEdgeDriver } from "edgedriver";
-import { commandExists, evidenceDir, pathInfo, root, windowsDriverCandidates, writeEvidence } from "./lib.mjs";
+import {
+  bullets,
+  commandExists,
+  envEnabled,
+  evidenceDir,
+  evidenceMarkdown,
+  finish,
+  pathInfo,
+  releaseBinary,
+  root,
+  windowsDriverCandidates,
+  writeEvidence,
+} from "./lib.mjs";
 
 const windows = process.platform === "win32";
 // CUMPLEFACTURA_DESKTOP_APP permite probar otro build (por ejemplo target/debug).
-const releaseExe = process.env.CUMPLEFACTURA_DESKTOP_APP?.trim() || resolve(root, `target/release/cumplefactura${windows ? ".exe" : ""}`);
-const realMode = ["1", "true", "yes", "on"].includes(
-  (process.env.CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL ?? "").trim().toLowerCase(),
-);
+const releaseExe = process.env.CUMPLEFACTURA_DESKTOP_APP?.trim() || releaseBinary("cumplefactura");
+const realMode = envEnabled("CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL");
 const resolvedEdgeDriverPath = windows ? await downloadEdgeDriver().catch(() => "") : "";
 
 /**
@@ -22,7 +44,7 @@ const resolvedEdgeDriverPath = windows ? await downloadEdgeDriver().catch(() => 
 const steps = [
   // El botón de datos de ejemplo solo existe en desarrollo (D4); el build de release se rellena a mano.
   {
-    fill: { "Nombre legal": "Empresa E2E SL", NIF: "B12345678", "Dirección": "Calle Fiscal 1", "Código postal": "28001", Municipio: "Madrid", Provincia: "Madrid", "País": "ES" },
+    fill: { "Nombre legal": "Empresa E2E SL", NIF: "B12345674", "Dirección": "Calle Fiscal 1", "Código postal": "28001", Municipio: "Madrid", Provincia: "Madrid", "País": "ES" },
     click: "Guardar y seguir",
     expect: ["Empresa creada."],
   },
@@ -139,8 +161,11 @@ async function fillField(port, sessionId, label, value) {
 
 async function realDesktopSmoke(tauriDriverPath, nativeDriverPath) {
   const port = Number(process.env.CUMPLEFACTURA_TAURI_DRIVER_PORT ?? "4444");
+  // Base nueva en una carpeta temporal: la app hereda CUMPLEFACTURA_DATA_DIR y nunca toca la del usuario.
+  const dataDir = mkdtempSync(join(tmpdir(), "cumplefactura-e2e-"));
   const driver = spawn(tauriDriverPath, ["--port", String(port), "--native-driver", nativeDriverPath], {
     cwd: root,
+    env: { ...process.env, CUMPLEFACTURA_DATA_DIR: dataDir },
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -149,6 +174,7 @@ async function realDesktopSmoke(tauriDriverPath, nativeDriverPath) {
   driver.stderr.on("data", (chunk) => logs.push(chunk.toString()));
 
   try {
+    // tauri-driver no avisa cuando escucha: 1,5 s le basta para abrir el puerto.
     await wait(1500);
     const sessionResponse = await fetch(`http://127.0.0.1:${port}/session`, {
       method: "POST",
@@ -167,6 +193,7 @@ async function realDesktopSmoke(tauriDriverPath, nativeDriverPath) {
     }
     const sessionId = sessionBody.value.sessionId;
 
+    // Margen para que la ventana cree el WebView antes de la primera consulta de waitFor.
     await wait(2500);
     await waitFor(
       port,
@@ -190,6 +217,7 @@ async function realDesktopSmoke(tauriDriverPath, nativeDriverPath) {
           [step.expect],
         );
       } else {
+        // Sin texto que esperar: medio segundo para que React pinte el paso siguiente.
         await wait(500);
       }
       completedSteps.push(step.click);
@@ -270,30 +298,11 @@ if (result.status === "passed" && realMode) {
   }
 }
 
-const md = [
-  "# CumpleFactura Tauri desktop E2E",
-  "",
-  `- Generated: ${result.generated_at}`,
-  `- Status: ${result.status}`,
-  `- Mode: ${result.mode}`,
-  `- Release exe: \`${releaseExe}\``,
-  "",
-  "## Checks",
-  "",
-  ...Object.entries(result.checks).map(([key, value]) => `- ${key}: ${value}`),
-  "",
-  "## Limits",
-  "",
-  ...result.limits.map((limit) => `- ${limit}`),
-];
+const md = evidenceMarkdown(
+  "CumpleFactura Tauri desktop E2E",
+  result,
+  { Checks: Object.entries(result.checks).map(([key, value]) => `- ${key}: ${value}`), Limits: bullets(result.limits) },
+  [`Mode: ${result.mode}`, `Release exe: \`${releaseExe}\``],
+);
 const { jsonPath, mdPath } = writeEvidence("tauri-desktop-e2e", result, md);
-
-if (result.status !== "passed") {
-  console.error("CumpleFactura Tauri desktop E2E FAILED");
-  console.error(jsonPath);
-  process.exit(1);
-}
-
-console.log("CumpleFactura Tauri desktop E2E OK");
-console.log(jsonPath);
-console.log(mdPath);
+finish("CumpleFactura Tauri desktop E2E", result.status === "passed", [jsonPath, mdPath], [jsonPath]);

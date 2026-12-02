@@ -1,10 +1,13 @@
 {
-  "id": "a9319a26-81c1-478e-828f-d83176872a4f",
-  "company_id": "ab2fc622-d231-400a-ad80-2fd8ed906665",
+  "id": "ad0edc3e-57c1-4cb5-b88d-854b198e2539",
+  "company_id": "7684d70f-307c-4996-8dd8-b2049298eed8",
   "company_legal_name": "Demo CumpleFactura SL",
   "company_tax_id": "B00000000",
   "customer_display_name": "Cliente Demo",
   "customer_tax_id": "00000000T",
+  "customer_country_code": "ES",
+  "customer_id_type": null,
+  "multiple_ot": false,
   "fiscal_year": 2026,
   "series": "VENDI2026",
   "number": 7,
@@ -16,8 +19,10 @@
   "taxable_base_cents": 10000,
   "tax_cents": 2100,
   "total_cents": 12100,
-  "fiscal_hash": "BD0EFD5006EFE8DCBDDF5041AB764C3BB967C7C3E95D2A07450DBD2856EC43A9",
+  "fiscal_hash": "231D115FF1E747DF68D554DB1A83F58699D8CCB7567B4BB5DA6268018E0693AC",
   "issued_at": "2026-05-31T10:00:00+02:00",
+  "num_serie": "VENDI202607",
+  "record_generated_at": "2026-11-30T19:23:38+02:00",
   "lines": [
     {
       "description": "Servicio profesional",
@@ -26,8 +31,25 @@
       "discount_rate_basis_points": 0,
       "taxable_base_cents": 10000,
       "tax_rate_basis_points": 2100,
-      "tax_cents": 2100
+      "tax_cents": 2100,
+      "withholding_rate_basis_points": 0,
+      "withholding_cents": 0,
+      "price_pending": false,
+      "vat_treatment": "S1",
+      "surcharge_rate_basis_points": 0,
+      "surcharge_cents": 0
     }
   ],
-  "rectified_invoice": null
+  "rectified_invoice": null,
+  "withholding_cents": 0,
+  "company_address": "Calle Fiscal 1, 28001 Madrid",
+  "company_logo_path": null,
+  "customer_address": "Calle Cliente 2, 28002 Madrid",
+  "notes": "",
+  "is_recapitulative": false,
+  "due_date": null,
+  "paid_cents": 0,
+  "payment_status": "unpaid",
+  "recurring_label": null,
+  "recurring_period_key": null
 }

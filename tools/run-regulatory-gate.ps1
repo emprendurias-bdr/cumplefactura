@@ -1,4 +1,14 @@
-# Regulatory gate orchestrator: runs validators and writes tests/regulatory/evidence.
+# Gate regulatorio de CumpleFactura: ejecuta en orden todos los validadores y deja la evidencia.
+#
+# Qué comprueba: formato y tests de Rust, build y smoke del sidecar, build web, contrato de UI,
+#   E2E de dominio, smoke de navegador, secretos, aceptación externa, matriz, XSD de VERI*FACTU,
+#   build y E2E de escritorio Tauri, readiness externa y ledger de evidencias. No ejecuta
+#   `npm test` ni `cargo clippy` (eso lo hace el CI). Falla (exit 1) si falla cualquier paso.
+# Cómo se ejecuta: `npm run validate:regulatory` (Windows/PowerShell 5.1), desde la raíz del repo.
+#   `-SkipTauriBuild` omite tauri_build y tauri_desktop_e2e.
+#   Escribe un log por paso, latest-regulatory-gate.json y .md en tests/regulatory/evidence/.
+# Variables de entorno: fija CUMPLEFACTURA_GATE_RUN_ID y, solo durante tauri_desktop_e2e,
+#   CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL=1 (modo WebDriver real con el exe de release).
 param(
     [switch]$SkipTauriBuild
 )
@@ -15,6 +25,7 @@ $Results = @()
 $Failed = $false
 
 New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
+# El ledger lo usa para hashear solo los logs de esta ejecución.
 $env:CUMPLEFACTURA_GATE_RUN_ID = $Timestamp
 
 function Get-CommandPath {
@@ -29,7 +40,6 @@ function Get-CommandPath {
 function Invoke-GateStep {
     param(
         [string]$Name,
-        [string]$WorkingDirectory,
         [string]$Command,
         [string[]]$Arguments
     )
@@ -38,10 +48,11 @@ function Invoke-GateStep {
     $logPath = Join-Path $EvidenceDir "$Timestamp-$Name.log"
     $exitCode = 0
 
-    Push-Location $WorkingDirectory
+    Push-Location $Root
     try {
         Write-Host "==> $Name"
         $previousErrorActionPreference = $ErrorActionPreference
+        # PS 5.1 convierte el stderr de un ejecutable nativo en error: con Stop, cargo/npm abortarían el gate.
         $ErrorActionPreference = "Continue"
         $output = & $Command @Arguments 2>&1 | ForEach-Object { $_.ToString() }
         $exitCode = $LASTEXITCODE
@@ -73,122 +84,58 @@ function Invoke-GateStep {
         started_at = $started.ToString("o")
         ended_at = $ended.ToString("o")
         duration_seconds = [math]::Round(($ended - $started).TotalSeconds, 3)
-        working_directory = $WorkingDirectory
+        working_directory = $Root
         command = "$Command $($Arguments -join ' ')"
         log_path = $logPath
     }
 }
 
+# Primero el rustup del usuario: el PATH heredado (npm, PowerShell sin perfil) puede no incluirlo o traer otro cargo.
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 $Cargo = Get-CommandPath "cargo.exe"
 $Npm = Get-CommandPath "npm.cmd"
 
+# Pasos en orden. Tauri: se omite con -SkipTauriBuild. RealDesktop: activa el modo WebDriver real solo en ese paso.
 # Workspace Cargo: app (src-tauri), sidecar y crates/fiscal-contract.
-Invoke-GateStep `
-    -Name "cargo_fmt_check" `
-    -WorkingDirectory $Root `
-    -Command $Cargo `
-    -Arguments @("fmt", "--all", "--check")
+$Steps = @(
+    @{ Name = "cargo_fmt_check"; Command = $Cargo; Arguments = @("fmt", "--all", "--check") }
+    @{ Name = "cargo_test"; Command = $Cargo; Arguments = @("test", "--workspace") }
+    @{ Name = "sidecar_build"; Command = $Cargo; Arguments = @("build", "-p", "cumplefactura-sidecar", "--release") }
+    @{ Name = "sidecar_smoke"; Command = $Npm; Arguments = @("run", "validate:sidecar-smoke") }
+    @{ Name = "npm_build"; Command = $Npm; Arguments = @("run", "build") }
+    @{ Name = "ui_contract"; Command = $Npm; Arguments = @("run", "validate:ui-contract") }
+    @{ Name = "core_e2e"; Command = $Npm; Arguments = @("run", "validate:core-e2e") }
+    @{ Name = "browser_smoke"; Command = $Npm; Arguments = @("run", "validate:browser-smoke") }
+    @{ Name = "secret_scan"; Command = $Npm; Arguments = @("run", "validate:secret-scan") }
+    @{ Name = "external_acceptance"; Command = $Npm; Arguments = @("run", "validate:external-acceptance") }
+    @{ Name = "evidence_matrix"; Command = $Npm; Arguments = @("run", "validate:evidence-matrix") }
+    @{ Name = "verifactu_xsd_fixture"; Command = $Npm; Arguments = @("run", "validate:verifactu:xsd") }
+    @{ Name = "tauri_build"; Command = $Npm; Arguments = @("run", "tauri:build"); Tauri = $true }
+    @{ Name = "tauri_desktop_e2e"; Command = $Npm; Arguments = @("run", "validate:tauri-desktop-e2e"); Tauri = $true; RealDesktop = $true }
+    @{ Name = "external_readiness"; Command = $Npm; Arguments = @("run", "validate:external-readiness") }
+    @{ Name = "evidence_ledger"; Command = $Npm; Arguments = @("run", "validate:evidence-ledger") }
+)
 
-Invoke-GateStep `
-    -Name "cargo_test" `
-    -WorkingDirectory $Root `
-    -Command $Cargo `
-    -Arguments @("test", "--workspace")
-
-Invoke-GateStep `
-    -Name "sidecar_build" `
-    -WorkingDirectory $Root `
-    -Command $Cargo `
-    -Arguments @("build", "-p", "cumplefactura-sidecar", "--release")
-
-Invoke-GateStep `
-    -Name "sidecar_smoke" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:sidecar-smoke")
-
-Invoke-GateStep `
-    -Name "npm_build" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "build")
-
-Invoke-GateStep `
-    -Name "ui_contract" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:ui-contract")
-
-Invoke-GateStep `
-    -Name "core_e2e" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:core-e2e")
-
-Invoke-GateStep `
-    -Name "browser_smoke" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:browser-smoke")
-
-Invoke-GateStep `
-    -Name "secret_scan" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:secret-scan")
-
-Invoke-GateStep `
-    -Name "external_acceptance" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:external-acceptance")
-
-Invoke-GateStep `
-    -Name "evidence_matrix" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:evidence-matrix")
-
-Invoke-GateStep `
-    -Name "verifactu_xsd_fixture" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:verifactu:xsd")
-
-if (-not $SkipTauriBuild) {
-    Invoke-GateStep `
-        -Name "tauri_build" `
-        -WorkingDirectory $Root `
-        -Command $Npm `
-        -Arguments @("run", "tauri:build")
-
+foreach ($step in $Steps) {
+    # Con StrictMode, $step.Clave falla si la clave no existe; el índice devuelve $null.
+    if ($step["Tauri"] -and $SkipTauriBuild) {
+        continue
+    }
+    if (-not $step["RealDesktop"]) {
+        Invoke-GateStep -Name $step.Name -Command $step.Command -Arguments $step.Arguments
+        continue
+    }
     $previousDesktopE2EReal = $env:CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL
     $env:CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL = "1"
     try {
-        Invoke-GateStep `
-            -Name "tauri_desktop_e2e" `
-            -WorkingDirectory $Root `
-            -Command $Npm `
-            -Arguments @("run", "validate:tauri-desktop-e2e")
+        Invoke-GateStep -Name $step.Name -Command $step.Command -Arguments $step.Arguments
     }
     finally {
         $env:CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL = $previousDesktopE2EReal
     }
 }
 
-Invoke-GateStep `
-    -Name "external_readiness" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:external-readiness")
-
-Invoke-GateStep `
-    -Name "evidence_ledger" `
-    -WorkingDirectory $Root `
-    -Command $Npm `
-    -Arguments @("run", "validate:evidence-ledger")
-
+# Ruta fija a las fuentes normativas locales (como en el ledger): solo existe en esta máquina.
 $summary = [pscustomobject]@{
     app = "CumpleFactura"
     generated_at = (Get-Date).ToString("o")
@@ -199,7 +146,7 @@ $summary = [pscustomobject]@{
     live_limits = @(
         "VERI*FACTU records are sent unsigned by design (RD 1007/2023 art. 16.3; Orden HAC/1177/2024 arts. 3-5): AEAT authenticates the TLS client certificate.",
         "Only the local Rust sidecar (cumplefactura-sidecar) opens the certificate and connects to AEAT; the app talks to it over 127.0.0.1 with a per-session HMAC secret.",
-        "No AEAT network transmission is performed by the gate: the sidecar smoke runs without --allow-aeat and production endpoints need --allow-production, never passed in v1.",
+        "No AEAT network transmission is performed by the gate: the sidecar smoke runs without --allow-aeat; production endpoints need --allow-production, which the app passes only when real sending and production are confirmed in Ajustes.",
         "Sidecar smoke proves handshake, HMAC rejection, fail-closed submit, production block and exit on stdin close; real mTLS submission is verified manually with tools/homolog-verifactu.mjs.",
         "Core E2E gate exercises real Rust domain/db/services with in-memory SQLite, XSD-valid XML, PDF and an xml_exported record; it does not start the sidecar, use certificates or call AEAT.",
         "Evidence matrix gate checks that each product promise has source, executable evidence and a live limit; it does not prove legal sufficiency.",

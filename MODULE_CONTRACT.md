@@ -1,6 +1,6 @@
 # CumpleFactura - Module contract
 
-Estado: pre-MVP fiscal verificable
+Estado: MVP funcional sin homologar; no apto para producción (ver `docs/legal/REQUISITOS_SIF.md`)
 Fecha: 2026-11-02
 Stack: Tauri 2 + React + TypeScript + Rust + SQLite; sidecar Rust `cumplefactura-sidecar` para la AEAT
 
@@ -42,10 +42,16 @@ Stack: Tauri 2 + React + TypeScript + Rust + SQLite; sidecar Rust `cumplefactura
 | `invoice_export_csv` | `filters`, `target_path` | `ExportResult` | CSV local; filtros aceptados por contrato, MVP exporta todo |
 | `fiscal_audit_export` | `filters`, `target_path` | `ExportResult` | JSON de trazabilidad fiscal local con verificacion de cadena; no certificacion |
 | `verifactu_xml_draft_export` | `invoice_id`, `target_path` | `VerifactuXmlResult` | XML alta, XSD local obligatorio; registra `fiscal_exports` `xml_exported` y devuelve `export_id` + `xml_sha256`; sin envio |
-| `verifactu_xml_anulacion_draft_export` | `invoice_id`, `target_path`, `reason` | `VerifactuXmlResult` | XML anulacion, XSD local obligatorio, registro fiscal append-only, factura `Void`, `xml_exported`; sin envio. `reason` obligatorio (`reason_required`): se guarda en `invoices.void_reason` y en un evento `invoice_void_reason` encadenado tras `invoice_voided`; no entra en XML ni huella |
+| `verifactu_xml_anulacion_draft_export` | `invoice_id`, `target_path`, `reason`, `sin_registro_previo?` | `VerifactuXmlResult` | Desde `Issued` o `VoidRejected`: XML anulacion, XSD local obligatorio, registro fiscal append-only, factura `VoidPending` (pasa a `Void` si la AEAT acepta y a `VoidRejected` si rechaza), `xml_exported`; no envia (lo hace la cola). `reason` obligatorio (`reason_required`): se guarda en `invoices.void_reason` y en un evento `invoice_void_reason` encadenado tras `invoice_voided`; no entra en XML ni huella. Tras un rechazo sale con `RechazoPrevio=S`; `sin_registro_previo` solo si la AEAT dijo que el alta no consta (`sin_registro_previo_not_proposed`) |
+| `verifactu_pending_anulacion` | `invoice_id` | `{invoice_id, export_id, xml_path, xml_sha256}` o `null` | XML de la anulacion pendiente (`VoidPending`) para enviarla o reintentarla, tambien tras reiniciar |
+| `invoice_anulacion_rejection` | `invoice_id` | `AnulacionRejection` o `null` | Rechazo de la ultima anulacion: codigos de la AEAT y si se propone `SinRegistroPrevio=S` (error 3002) |
+| `invoice_void_desist` | `invoice_id` | `null` | Desiste de una anulacion rechazada: la factura vuelve a `Issued`; auditado (`invoice_void_desisted`); `anulacion_not_rejected` si no esta en `VoidRejected` |
+| `rectification_advice` | `RectificationAdviceInput {scenario, method_preference?, replaces_full_invoice}` | `RectificationAdvice` | Asistente tecnico R1-R5 / I-S con notas y avisos; no decide la causa juridica |
+| `libro_expedidas_export` | `company_id`, `from`, `to` (`AAAA-MM-DD`), `target_path`, `include_void?` | `ExportResult` | Libro registro de facturas expedidas en CSV, una fila por tipo impositivo y calificación; sin borradores; anuladas solo con `include_void` (a cero); no sobrescribe |
 | `fiscal_chain_verify` | - | `FiscalChainVerification` | Recalculo huellas AEAT + enlaces `previous_fiscal_hash` + deteccion tamper |
 | `verifactu_submit_preflight` | `SubmitInput` (`invoice_id`, `export_id`, `xml_path`, `xml_sha256`, `certificate_ref`, `certificate_password?`) | `SubmitPreflightResponse` (+ `certificate_expires_at`, `certificate_expires_in_days`; avisos `certificate_expires_soon`, `certificate_expired`, este ultimo tambien bloqueo) | Comprueba que el XML sigue siendo el exportado y pregunta al sidecar (lanzandolo si hace falta) por endpoint, certificado y permiso AEAT; nunca llama a la AEAT |
-| `verifactu_submit` | `SubmitInput` | `VerifactuSubmission` | Envia el XML sin firma al sidecar, que lo remite a la AEAT por TLS mutuo; guarda toda respuesta en `verifactu_submissions`, tambien `transport_error`; rechaza `aeat_wait_time_pending:<s>` y `xml_already_accepted_by_aeat`; sin reintentos automaticos |
+| `remision_run` | `certificate_ref`, `certificate_password?`, `automatic` | `RemisionStatus` | Cola de remision (S4): envia sin firma al sidecar, en orden de cadena, los registros sin respuesta definitiva; guarda toda respuesta en `verifactu_submissions`, tambien `transport_error`; respeta `TiempoEsperaEnvio`; con el envio real apagado las vueltas automaticas no envian; audita cada intento (`remision_attempted`) |
+| `remision_status` | — | `RemisionStatus` | Pendientes, ultimo intento y proxima hora permitida, sin enviar |
 | `verifactu_submission_list` | `invoice_id?` | `VerifactuSubmissionSummary[]` | Todas las respuestas AEAT, la mas reciente primero |
 | `company_list` / `customer_list` / `invoice_list` / `audit_list` / `fiscal_record_list` | filtros/paginacion segun lista | listas resumen | Lectura SQLite |
 | `backup_export` | `target_path` | `BackupResult` | Export SQLite con `VACUUM INTO` |
@@ -89,11 +95,11 @@ Stack: Tauri 2 + React + TypeScript + Rust + SQLite; sidecar Rust `cumplefactura
 - `fiscal_chain_verify` debe detectar hash fiscal no recalculable, enlace roto, duplicado, factura alterada y XML de anulacion ausente.
 - `fiscal_audit_export` debe incluir facturas, eventos, registros fiscales y resultado de `fiscal_chain_verify`.
 - Los registros VERI*FACTU se envian sin firma XAdES: RD 1007/2023 art. 16.3 y Orden HAC/1177/2024 arts. 3-5. El modo No VERI*FACTU queda fuera de v1.
-- `verifactu_submit_preflight` y `verifactu_submit` exigen que `export_id` sea una exportacion `xml_exported` de esa factura con ese SHA-256 y que el fichero no haya cambiado.
+- `verifactu_submit_preflight` y `remision_run` exigen que `export_id` sea una exportacion `xml_exported` de esa factura con ese SHA-256 y que el fichero no haya cambiado.
 - Un XML ya aceptado por la AEAT no se reenvia: `xml_already_accepted_by_aeat` y un indice unico en `verifactu_submissions`.
 - La app comprueba que la respuesta del sidecar trae el mismo SHA-256, que el preflight no salio a internet y que no contiene la referencia del certificado ni el secreto.
 - El sidecar se lanza con un secreto HMAC nuevo por sesion (stdin), solo escucha en `127.0.0.1`, se relanza si muere y se cierra al salir la app.
-- Sin `CUMPLEFACTURA_SIDECAR_ALLOW_AEAT=1` el sidecar no puede llamar a la AEAT; produccion exige `--allow-production`, que v1 no pasa nunca.
+- El sidecar solo puede llamar a la AEAT con «Envio real a la AEAT» encendido en Ajustes o con `CUMPLEFACTURA_SIDECAR_ALLOW_AEAT=1` (gate y homologacion). Produccion exige `--allow-production`, que la app solo pasa con el envio real encendido y el entorno de produccion confirmado en Ajustes; la variable de entorno nunca lo activa (`src-tauri/src/domain/settings.rs`, `sidecar_flags`).
 - Las rutas por defecto se derivan de la carpeta export de `app_defaults_get`; no se hardcodea un perfil de Windows en React.
 - La seleccion principal de carpeta export, backup, restore y artefactos fiscales usa dialogo nativo Tauri con filtros de extension; los campos de ruta quedan en solo lectura desde la UI.
 - Restaurar una copia exige `confirm`: antes se guarda una copia de seguridad de la base activa y, si la base restaurada no migra o su cadena fiscal no verifica, se vuelve a esa copia.
@@ -127,25 +133,26 @@ Stack: Tauri 2 + React + TypeScript + Rust + SQLite; sidecar Rust `cumplefactura
 
 ## UI MVP
 
-- Flujo demo cableado tras control explicito `Activar datos demo`: emisor -> cliente -> borrador -> emision -> listados -> backup/export.
+- Boton «Rellenar con datos de ejemplo» (solo en desarrollo): rellena los formularios de emisor, cliente y borrador sin guardar nada hasta pulsar Guardar.
 - Flujo real cableado: guardar/editar empresa, guardar/editar cliente, configurar serie, crear borrador, emitir y exportar.
 - La UI invoca comandos Tauri reales con `@tauri-apps/api/core`.
-- Muestra estado pre-MVP: `local_evidence`, `external_blocked`, limites y directorio export seguro.
+- Muestra el estado sin homologar: `local_evidence`, `external_blocked`, limites y directorio export seguro.
 - Incluye onboarding inicial guiado para empresa, fiscalidad local, primera serie y carpeta export persistida.
 - Incluye file picker nativo para carpeta export, backup, restore y artefactos PDF/JSON/CSV/XML/auditoria.
 - Incluye catalogo productos/servicios por empresa y boton para rellenar una linea de factura.
 - Incluye buscador/filtros de facturas por texto, empresa, cliente, año, serie, estado y tipo.
 - Incluye paginacion local de facturas, auditoria y registros fiscales.
 - Incluye pantalla de auditoria fiscal local con estado de cadena, incidencias, hash final por empresa y export JSON.
-- Incluye envio VERI*FACTU en tres pasos: Exportar XML (o anulacion) -> Preflight envio -> Enviar, con referencia `vault://certs/<id>` y entorno elegido en Ajustes.
+- Incluye envio VERI*FACTU por la cola de remision (`remision_run`): la app la lanza sola al abrir, al emitir o anular, cada hora y al acabar la espera de la AEAT (`src/useVerifactu.ts`); en pantalla, Exportar XML (copia para el usuario) -> Comprobacion previa -> «Reintentar ahora», con referencia `vault://certs/<id>` y entorno elegido en Ajustes (`src/sections/VerifactuEnvio.tsx`). Con el envio real apagado las vueltas automaticas no envian. En modo de contraseña `session` (por defecto) solo envian tras una comprobacion previa correcta en la sesion actual (`confirmedPassword`); hasta entonces solo actualizan el estado. En modo `env` envian siempre. Aparte, el estado fiscal de cada factura se muestra en un `Stepper` de 5 pasos: Emitida -> Registro -> XML -> Enviada -> Aceptada (`src/lib/progress.ts`). Detalle de la cola en `docs/ARQUITECTURA_APP.md`.
 - Permite configurar series: `VENDI202601`, `AL-001`, `C-001`, `I-001`.
 - Permite elegir la serie activa de cada factura y editar lineas con cantidad, precio, descuento, IVA e IRPF antes de crear borrador o emitir.
 - Exporta PDF, JSON, CSV, auditoria JSON y XML VERI*FACTU alta/anulacion borrador XSD-validado desde factura emitida.
-- No hay todavia conteos totales, vistas guardadas, restore destructivo ni import visual.
+- Restaura copias en dos pasos (validar y, con `confirm`, sustituir con copia previa y vuelta atras) desde Ajustes › Copias.
+- No hay todavia conteos totales, vistas guardadas ni import visual.
 
 ## VERI*FACTU XML
 
-- Basado en XSD locales `SuministroLR VERI-FACTU.xsd` y `SuministroInformacion VERI-FACTU.xsd` de `C:\03 LEGISLACION\AEAT\FACTURACION Y SIF\05 DOCUMENTACION TECNICA AEAT\01 VERIFACTU`, copiados a `src-tauri/resources/xsd/verifactu/`.
+- Basado en XSD locales `SuministroLR VERI-FACTU.xsd` y `SuministroInformacion VERI-FACTU.xsd` de `C:\03 LEGISLACION\legislacion_icac_revision\AEAT\FACTURACION Y SIF\05 DOCUMENTACION TECNICA AEAT\01 VERIFACTU`, copiados a `src-tauri/resources/xsd/verifactu/`.
 - Alcance actual: `RegistroAlta` F1/F2/R1-R5, rectificativa incremental o sustitutiva `I/S`, IVA general, y `RegistroAnulacion` con `RegistroAnterior` tomado de la cadena fiscal.
 - Huella `RegistroAlta`: SHA-256 uppercase sobre campos oficiales AEAT (`IDEmisorFactura`, `NumSerieFactura`, `FechaExpedicionFactura`, `TipoFactura`, `CuotaTotal`, `ImporteTotal`, `Huella`, `FechaHoraHusoGenRegistro`).
 - Huella `RegistroAnulacion`: SHA-256 uppercase sobre campos oficiales AEAT (`IDEmisorFacturaAnulada`, `NumSerieFacturaAnulada`, `FechaExpedicionFacturaAnulada`, `Huella`, `FechaHoraHusoGenRegistro`).
@@ -162,18 +169,16 @@ Stack: Tauri 2 + React + TypeScript + Rust + SQLite; sidecar Rust `cumplefactura
 
 ## Gate regulatorio
 
-- Comando canonico: `npm run validate:regulatory`.
-- Ejecuta `cargo fmt --check` y `cargo test --workspace`, compila el sidecar y pasa `npm run validate:sidecar-smoke`, y despues `npm run build`, `npm run validate:ui-contract`, `npm run validate:core-e2e`, `npm run validate:browser-smoke`, `npm run validate:secret-scan`, `npm run validate:evidence-matrix`, `npm run validate:verifactu:xsd`, `npm run tauri:build`, `npm run validate:tauri-desktop-e2e`, `npm run validate:external-acceptance`, `npm run validate:external-readiness` y `npm run validate:evidence-ledger`.
-- `validate:tauri-desktop-e2e` comprueba prerequisitos/release en modo preflight; el gate lo ejecuta en modo WebDriver real con `CUMPLEFACTURA_TAURI_DESKTOP_E2E_REAL=1`.
+- Comando canonico: `npm run validate:regulatory`. Los 16 pasos y que prueba cada uno: `docs/ARQUITECTURA_APP.md`, seccion «Gate regulatorio».
 - Evidencia actual: `tests/regulatory/evidence/latest-regulatory-gate.json`, `latest-sidecar-smoke.json/md`, `latest-secret-scan.json/md`, `latest-tauri-desktop-e2e.json/md`, `latest-evidence-ledger.json/md`, `latest-external-acceptance-evidence.json/md`, `latest-external-readiness.json/md` y artefactos core/browser smoke.
 - Matriz de trazabilidad: `REGULATORY_EVIDENCE_MATRIX.md`.
 
 ## Fuentes regulatorias locales
 
-- `C:\03 LEGISLACION\docs\estudios\ESTUDIO_VERIFACTU_RRSIF_CUMPLEFACTURA_2026-05-28.md`
-- `C:\03 LEGISLACION\AEAT\MATRIZ_TECNICA_CUMPLEFACTURA_2026-05-27.md`
-- `C:\03 LEGISLACION\AEAT\FACTURACION Y SIF\05 DOCUMENTACION TECNICA AEAT\01 VERIFACTU\Detalle especificaciones huella hash registros facturacion - AEAT.pdf`
-- `C:\03 LEGISLACION\FORAL\05 NAVARRA HTN\MAPA_PRESENTACION_HTN.md`
-- `C:\03 LEGISLACION\docs\estudios\MATRIZ_AI_ACT_APPS_2026-05-28.md`
+- `C:\03 LEGISLACION\legislacion_icac_revision\docs\estudios\ESTUDIO_VERIFACTU_RRSIF_CUMPLEFACTURA_2026-05-28.md`
+- `C:\03 LEGISLACION\legislacion_icac_revision\AEAT\MATRIZ_TECNICA_CUMPLEFACTURA_2026-05-27.md`
+- `C:\03 LEGISLACION\legislacion_icac_revision\AEAT\FACTURACION Y SIF\05 DOCUMENTACION TECNICA AEAT\01 VERIFACTU\Detalle especificaciones huella hash registros facturacion - AEAT.pdf`
+- `C:\03 LEGISLACION\legislacion_icac_revision\FORAL\05 NAVARRA HTN\MAPA_PRESENTACION_HTN.md`
+- `C:\03 LEGISLACION\legislacion_icac_revision\docs\estudios\MATRIZ_AI_ACT_APPS_2026-05-28.md`
 
 No usar este scaffold como garantia de cumplimiento. Es base tecnica para implementar y probar.

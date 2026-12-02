@@ -7,53 +7,57 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
-import { t } from "./i18n/es";
-import { isMissingCommand } from "./lib/tauri";
+import { errorText, t } from "./i18n/es";
+import { action } from "./lib/action";
+import { href } from "./lib/routes";
+import { isMissingCommand, quiet } from "./lib/tauri";
 import type { InvoiceSummary, RecurringGenerateResult, RecurringInput, RecurringInvoice, RecurringRun } from "./types";
 import { toast } from "./ui/Toast";
-import { action, run, type Model } from "./useCumpleFactura";
+import type { Model } from "./useCumpleFactura";
 
 export function useRecurring(m: Model) {
   const [items, setItems] = useState<RecurringInvoice[]>([]);
   const [loading, setLoading] = useState(false);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [pendingDrafts, setPendingDrafts] = useState<number | null>(null);
+  // Empresa para la que ya se generó al abrir: cambiar de empresa genera la suya una sola vez.
   const generatedFor = useRef<string | null>(null);
   const companyId = m.company?.id ?? null;
 
   async function load() {
     if (!companyId) return;
     setLoading(true);
-    try {
+    await quiet(async () => {
       setItems(await invoke<RecurringInvoice[]>("recurring_list", { companyId }));
       setAvailable(true);
+      // Todos los borradores de la empresa (no solo los de plantillas): es lo que hay pendiente de emitir.
       const drafts = await invoke<InvoiceSummary[]>("invoice_list", {
         filters: { company_id: companyId, customer_id: null, fiscal_year: null, series: null, status: "Draft", kind: null, search: null },
         pagination: { limit: 500, offset: 0 },
       });
       setPendingDrafts(drafts.length);
-    } catch (error) {
+    }, undefined, (error) => {
       if (isMissingCommand(error)) setAvailable(false);
-    } finally {
-      setLoading(false);
-    }
+    });
+    setLoading(false);
   }
 
-  /** Prepara los borradores vencidos. `quiet`: al abrir la app solo avisa si creó alguno. */
-  async function generateDue(quiet = false) {
-    try {
+  /** Prepara los borradores vencidos. `silent`: al abrir la app solo avisa si creó alguno. */
+  async function generateDue(silent = false) {
+    await quiet(async () => {
       const result = await invoke<RecurringGenerateResult>("recurring_generate_due", { today: null });
       if (result.created.length > 0) {
-        toast(t("recurrentes.preparados", { n: result.created.length }), "ok", { label: t("recurrentes.verBorradores"), run: () => (location.hash = "#/facturas") });
+        toast(t("recurrentes.preparados", { n: result.created.length }), "ok", { label: t("recurrentes.verBorradores"), run: () => (location.hash = href({ section: "facturas" })) });
         await m.refreshData();
-      } else if (!quiet) toast(t("recurrentes.nadaPendiente"), "info");
+      } else if (!silent) toast(t("recurrentes.nadaPendiente"), "info");
       await load();
-    } catch (error) {
+    }, undefined, (error) => {
       if (isMissingCommand(error)) setAvailable(false);
-      else if (!quiet) await run(() => Promise.reject(error)).catch(() => undefined);
-    }
+      else if (!silent) toast(errorText(error), "err");
+    });
   }
 
+  // Al abrir (o al cambiar de empresa) se preparan los vencidos una vez; nunca se emite nada.
   useEffect(() => {
     if (!companyId || generatedFor.current === companyId) return;
     generatedFor.current = companyId;
@@ -72,12 +76,8 @@ export function useRecurring(m: Model) {
   const remove = action(t("ok.plantillaBorrada"), (id: string) => invoke<null>("recurring_delete", { id }), load);
 
   /** Próximas fechas e importes; con `input` sirve antes de guardar (ESPEC §5.4.1). */
-  async function preview(id: string | null, input: RecurringInput | null, count = 3): Promise<RecurringRun[]> {
-    try {
-      return await invoke<RecurringRun[]>("recurring_preview", { id, count, input });
-    } catch {
-      return [];
-    }
+  function preview(id: string | null, input: RecurringInput | null, count = 3): Promise<RecurringRun[]> {
+    return quiet(() => invoke<RecurringRun[]>("recurring_preview", { id, count, input }), []);
   }
 
   return { items, loading, available, pendingDrafts, load, generateDue, save, setActive, remove, preview };

@@ -10,7 +10,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { Icon } from "../components/Icon";
 import { t } from "../i18n/es";
 
-export type Column<T> = { key: string; header: ReactNode; cell: (row: T) => ReactNode; num?: boolean; className?: string };
+export type Column<T> = { key: string; header: ReactNode; cell: (row: T) => ReactNode; num?: boolean };
 export type RowAction = { label: string; onSelect: () => void; danger?: boolean; disabled?: boolean };
 
 type Props<T> = {
@@ -20,14 +20,13 @@ type Props<T> = {
   rowKey: (row: T) => string;
   onOpen?: (row: T) => void;
   rowActions?: (row: T) => RowAction[];
-  rowError?: (row: T) => boolean;
   selection?: { selected: string[]; onChange: (ids: string[]) => void; actions: ReactNode };
   footer?: ReactNode;
 };
 
 const stop = (event: MouseEvent) => event.stopPropagation();
 
-export function DataTable<T>({ label, rows, columns, rowKey, onOpen, rowActions, rowError, selection, footer }: Props<T>) {
+export function DataTable<T>({ label, rows, columns, rowKey, onOpen, rowActions, selection, footer }: Props<T>) {
   const selected = new Set(selection?.selected ?? []);
   const toggle = (id: string, on: boolean) =>
     selection?.onChange(on ? [...selected, id] : [...selected].filter((item) => item !== id));
@@ -73,7 +72,6 @@ export function DataTable<T>({ label, rows, columns, rowKey, onOpen, rowActions,
               return (
                 <tr
                   key={id}
-                  className={rowError?.(row) ? "is-err" : undefined}
                   tabIndex={onOpen ? 0 : undefined}
                   onClick={onOpen ? () => onOpen(row) : undefined}
                   onKeyDown={onOpen ? (event) => event.key === "Enter" && event.target === event.currentTarget && onOpen(row) : undefined}
@@ -90,7 +88,7 @@ export function DataTable<T>({ label, rows, columns, rowKey, onOpen, rowActions,
                     </td>
                   ) : null}
                   {columns.map((column) => (
-                    <td key={column.key} className={[column.num ? "num" : "", column.className ?? ""].join(" ").trim() || undefined}>
+                    <td key={column.key} className={column.num ? "num" : undefined}>
                       {column.cell(row)}
                     </td>
                   ))}

@@ -41,6 +41,22 @@ pub struct ErrorResponse {
     pub external_call_performed: bool,
 }
 
+impl ErrorResponse {
+    /// Error `code` sin detalle y con `external_call_performed: false`.
+    pub fn new(code: &str) -> Self {
+        Self {
+            error: code.to_string(),
+            detail: None,
+            external_call_performed: false,
+        }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+}
+
 /// `POST /verifactu/submit-preflight`: ¿se podría enviar ahora?
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct SubmitPreflightRequest {
@@ -120,6 +136,13 @@ impl std::fmt::Debug for InvokeSubmitRequest {
     }
 }
 
+/// Un `CodigoErrorRegistro` con su `DescripcionErrorRegistro` (`RespuestaSuministro.xsd`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ErrorRegistro {
+    pub codigo: Option<String>,
+    pub descripcion: Option<String>,
+}
+
 /// Resultado de un envío que llegó a salir hacia la AEAT.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InvokeSubmitResponse {
@@ -139,6 +162,9 @@ pub struct InvokeSubmitResponse {
     /// Segundos que la AEAT pide esperar antes del siguiente envío.
     pub tiempo_espera_envio_seconds: Option<u64>,
     pub soap_fault: Option<String>,
+    /// Todos los errores de la respuesta (`codigo_error`/`descripcion_error` son el primero).
+    #[serde(default)]
+    pub errores: Vec<ErrorRegistro>,
     /// `true`: la petición salió hacia la AEAT, aunque fallara después.
     pub external_call_performed: bool,
 }
@@ -149,15 +175,16 @@ mod tests {
 
     #[test]
     fn error_response_omits_empty_detail() {
-        let json = serde_json::to_string(&ErrorResponse {
-            error: "hmac_invalid".to_string(),
-            detail: None,
-            external_call_performed: false,
-        })
-        .unwrap();
+        let json = serde_json::to_string(&ErrorResponse::new("hmac_invalid")).unwrap();
         assert_eq!(
             json,
             r#"{"error":"hmac_invalid","external_call_performed":false}"#
+        );
+        let json =
+            serde_json::to_string(&ErrorResponse::new("bad_request").with_detail("x")).unwrap();
+        assert_eq!(
+            json,
+            r#"{"error":"bad_request","detail":"x","external_call_performed":false}"#
         );
     }
 

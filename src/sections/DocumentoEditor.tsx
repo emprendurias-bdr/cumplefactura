@@ -20,7 +20,7 @@ import { ActivityLog } from "../ui/ActivityLog";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
-import { Checkbox, DateInput, Field, Select } from "../ui/Field";
+import { Checkbox, DateInput, Field } from "../ui/Field";
 import { DocPreview, partyOf } from "../ui/DocPreview";
 import { EmptyState } from "../ui/EmptyState";
 import { Accent, Hero } from "../ui/Hero";
@@ -30,6 +30,7 @@ import { SourceBreakdown } from "../ui/SourceBreakdown";
 import { usePayments } from "../usePayments";
 import { CobrosCard } from "./CobrosCard";
 import type { Ctx } from "./ctx";
+import { CustomerSelect } from "./CustomerSelect";
 import { LinesEditor, previewOf, useLines } from "./LinesEditor";
 
 type Dialog = "void" | "delete" | null;
@@ -48,13 +49,16 @@ export function DocumentoEditor({ c, tab }: { c: Ctx; tab: DocTab }) {
   const [dialog, setDialog] = useState<Dialog>(null);
   const lines = useLines();
   const proformaId = !creating && kind === "proforma" ? route.id : null;
-  const pay = usePayments(proformaId ? { commercialDocumentId: proformaId } : null, () => (proformaId ? docs.open(proformaId) : undefined));
+  const pay = usePayments(proformaId ? { commercialDocumentId: proformaId } : null, async () => {
+    if (proformaId) await docs.open(proformaId);
+  });
 
   useEffect(() => {
     if (!creating && route.id) void docs.open(route.id);
     if (docs.series.length === 0) void docs.loadSeries();
   }, [route.id]);
 
+  // Solo con otro documento o una versión nueva: si no, cada render borraría lo que se está escribiendo.
   useEffect(() => {
     if (!doc) return;
     setCustomerId(doc.customer_id);
@@ -75,6 +79,7 @@ export function DocumentoEditor({ c, tab }: { c: Ctx; tab: DocTab }) {
   const preview = previewOf(lines.lines);
   const customer = m.customers.find((item) => item.id === customerId);
   const title = t(`docs.tipo.${kind}`);
+  // La serie que pondrá Rust: la del documento, la configurada en Ajustes o la de fábrica (D7).
   const seriesCode = doc?.series_code ?? docs.series.find((row) => row.kind === kind)?.series_code ?? DEFAULT_SERIES[kind];
 
   async function save() {
@@ -146,12 +151,7 @@ export function DocumentoEditor({ c, tab }: { c: Ctx; tab: DocTab }) {
           </div>
         ) : null}
         <div className="cf-form-grid">
-          <Field label={t("facturas.cliente")}>
-            <Select value={customerId} disabled={!editable} onChange={(e) => setCustomerId(e.target.value)}>
-              <option value="">{t("editor.sinCliente")}</option>
-              {m.customers.map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}
-            </Select>
-          </Field>
+          <CustomerSelect customers={m.customers} value={customerId} disabled={!editable} onChange={setCustomerId} />
           <Field label={t("facturas.fecha")}>
             <DateInput value={issueDate} disabled={!editable} onChange={(e) => setIssueDate(e.target.value)} />
           </Field>
@@ -166,7 +166,7 @@ export function DocumentoEditor({ c, tab }: { c: Ctx; tab: DocTab }) {
           )}
         </div>
         {kind === "delivery_note" ? <Checkbox label={t("docs.mostrarPrecios")} checked={showPrices} disabled={!editable} onChange={(e) => setShowPrices(e.target.checked)} /> : null}
-        <LinesEditor {...lines} products={m.products} readOnly={!editable} />
+        <LinesEditor {...lines} products={m.products} readOnly={!editable} vatDetail={false} />
         <Field label={t("docs.notas")}>
           <textarea className="bdr-input cf-textarea" value={notes} readOnly={!editable} onChange={(e) => setNotes(e.target.value)} />
         </Field>

@@ -1,9 +1,9 @@
 {
   "app": "CumpleFactura",
-  "generated_at": "2026-06-28T19:23:08.962Z",
+  "generated_at": "2026-11-30T17:26:04.628Z",
   "status": "passed",
   "mode": "real",
-  "release_exe": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\src-tauri\\target\\release\\cumplefactura.exe",
+  "release_exe": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\_target_f2a\\release\\cumplefactura.exe",
   "checks": {
     "release_exe_exists": true,
     "tauri_driver_available": true,
@@ -12,33 +12,36 @@
     "ui_text_detected": true,
     "real_rust_commands_executed": true,
     "verifactu_xml_exported": true,
-    "submission_prepared": true
+    "sidecar_preflight_executed": true
   },
   "evidence": {
     "tauri_driver_paths": [
       "C:\\Users\\Usuario\\.cargo\\bin\\tauri-driver.exe"
     ],
-    "chromedriver_paths": [
-      "C:\\07 DESARROLLO\\apps\\CumpleFactura\\node_modules\\.bin\\chromedriver.cmd",
-      "C:\\07 DESARROLLO\\apps\\CumpleFactura\\node_modules\\chromedriver\\lib\\chromedriver\\chromedriver.exe"
-    ],
-    "msedgedriver_paths": [
+    "native_webdriver_paths": [
       "C:\\Users\\Usuario\\AppData\\Local\\Temp\\msedgedriver.exe"
     ]
   },
   "limits": [
-    "Real mode launches the release executable via tauri-driver and Microsoft Edge WebDriver.",
-    "It executes local UI events that call real Rust/Tauri commands for company, customer, draft, issue, VERI*FACTU XML export and local signature/submission preparation.",
+    "Real mode launches the release executable via tauri-driver and the platform WebDriver (msedgedriver on Windows, WebKitWebDriver on Linux).",
+    "It executes local UI events that call real Rust/Tauri commands for company, customer, draft, issue, VERI*FACTU XML export and a sidecar preflight that launches the real sidecar process.",
     "It performs no AEAT call and uses no secrets."
   ],
-  "driver_log_tail": "",
+  "driver_log_tail": "[1796059566.917][WARNING]: This version of Microsoft Edge WebDriver has not been tested with Microsoft Edge version 158.\r\n",
   "completed_steps": [
-    "Guardar emisor",
+    "Guardar y seguir",
+    "Siguiente",
+    "Guardar serie y seguir",
+    "Empezar a facturar",
+    "Nuevo cliente",
     "Guardar cliente",
-    "Crear borrador",
+    "Nueva factura",
+    "Guardar borrador",
     "Emitir factura",
+    "Lo entiendo",
+    "Emitir",
     "Exportar XML",
-    "Preparar"
+    "Comprobación previa"
   ],
-  "screenshot_path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\tests\\regulatory\\evidence\\latest-tauri-desktop-e2e.png"
+  "screenshot_path": "C:\\07 DESARROLLO\\apps\\CumpleFactura\\.worktrees\\f2a\\tests\\regulatory\\evidence\\latest-tauri-desktop-e2e.png"
 }

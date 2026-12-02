@@ -11,7 +11,8 @@ import { t } from "../i18n/es";
 import { invoiceDate } from "../lib/invoiceDate";
 import { formatCents } from "../lib/moneyFormat";
 import { invoiceNumber } from "../lib/numberProposal";
-import { recurringOrigin } from "../lib/periods";
+import { quarterRange, recurringOrigin } from "../lib/periods";
+import { ISSUED_STATUSES } from "../lib/progress";
 import { href } from "../lib/routes";
 import { go } from "../shell/useRoute";
 import { SEARCH_ID } from "../shell/Shell";
@@ -20,7 +21,9 @@ import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
 import { DataTable, type Column } from "../ui/DataTable";
 import { EmptyState } from "../ui/EmptyState";
+import { Checkbox, DateInput, Field, Select } from "../ui/Field";
 import { Accent, Hero } from "../ui/Hero";
+import { Pager } from "../ui/Pager";
 import { Skeleton, useDelayedLoading } from "../ui/Skeleton";
 import { invoiceKind, invoiceStatus, paymentStatus } from "../ui/status";
 import { StatusChip } from "../ui/StatusChip";
@@ -28,7 +31,7 @@ import { Stepper } from "../ui/Stepper";
 import { AnularDialog } from "./AnularDialog";
 import { customerName, invoiceProgress, type Ctx } from "./ctx";
 
-const STATUSES = ["Draft", "Issued", "Rectified", "Void"] as const;
+const STATUSES = ["Draft", ...ISSUED_STATUSES];
 const KINDS = ["Complete", "Simplified", "Rectifying"] as const;
 const SENDING = ["sinEnviar", "sinConfirmar", "aceptada", "conErrores", "rechazada"] as const;
 
@@ -40,6 +43,7 @@ export function FacturasSection(c: Ctx) {
   const showSkeleton = useDelayedLoading(m.loading && m.invoices.length === 0);
 
   useEffect(() => {
+    // Sin cambio real no se busca: evita una consulta al montar y tras «Limpiar».
     if (search === m.filters.search) return;
     const timer = setTimeout(() => {
       const next = { ...m.filters, search };
@@ -56,8 +60,10 @@ export function FacturasSection(c: Ctx) {
   };
 
   const withProgress = m.invoices.map((invoice) => ({ invoice, progress: invoiceProgress(c, invoice) }));
+  // El estado de envío no es un filtro de Rust: se calcula aquí, sobre la página ya cargada.
   const rows = withProgress.filter(({ progress }) => {
     if (!sending) return true;
+    // «Sin enviar» agrupa los pasos anteriores al primer intento de envío.
     if (sending === "sinEnviar") return ["sinEmitir", "emitida", "registrada", "xml"].includes(progress.summary);
     return progress.summary === sending;
   });
@@ -87,10 +93,17 @@ export function FacturasSection(c: Ctx) {
       header: t("facturas.estado"),
       cell: ({ invoice }) => {
         const kind = invoiceKind(invoice.kind);
+        // S1b: con la anulación rechazada se ve el código de la AEAT (descripción al pasar el ratón).
+        const rejected = invoice.status === "VoidRejected" ? c.vf.submissions.find((row) => row.invoice_id === invoice.id && row.status === "rejected") : undefined;
         return (
           <span className="cf-row cf-row--tight">
             <StatusChip status={invoiceStatus(invoice.status)} />
             {kind ? <StatusChip status={kind} /> : null}
+            {rejected?.codigo_error ? (
+              <span className="m bdr-small" title={rejected.descripcion_error ?? undefined}>
+                {t("ficha.codigoError", { c: rejected.codigo_error })}
+              </span>
+            ) : null}
           </span>
         );
       },
@@ -137,12 +150,15 @@ export function FacturasSection(c: Ctx) {
           </>
         }
         secondary={
-          <Button onClick={() => void m.exportCsv()} disabled={m.invoices.length === 0}>
-            {t("facturas.exportarCsv")}
-          </Button>
+          <>
+            <LibroExpedidas c={c} />
+            <Button onClick={() => void m.exportCsv()} disabled={m.invoices.length === 0}>
+              {t("facturas.exportarCsv")}
+            </Button>
+          </>
         }
         primary={
-          <a className="bdr-btn bdr-btn--primary" href="#/facturas/nueva" aria-keyshortcuts="N">
+          <a className="bdr-btn bdr-btn--primary" href={href({ section: "facturas", id: "nueva" })} aria-keyshortcuts="N">
             {t("acciones.nuevaFactura")}
           </a>
         }
@@ -185,7 +201,7 @@ export function FacturasSection(c: Ctx) {
       ) : rows.length === 0 ? (
         <EmptyState
           text={filtered ? t("facturas.vacioFiltros") : t("facturas.vacio")}
-          action={filtered ? undefined : <a className="bdr-btn bdr-btn--secondary" href="#/facturas/nueva">{t("acciones.nuevaFactura")}</a>}
+          action={filtered ? undefined : <a className="bdr-btn bdr-btn--secondary" href={href({ section: "facturas", id: "nueva" })}>{t("acciones.nuevaFactura")}</a>}
         />
       ) : (
         <DataTable
@@ -201,22 +217,16 @@ export function FacturasSection(c: Ctx) {
               ...(invoice.status === "Draft" ? [{ label: t("ficha.editar"), onSelect: () => open(invoice) }] : []),
               { label: t("facturas.pdf"), onSelect: () => void m.exportPdf(invoice.id) },
               { label: t("facturas.json"), onSelect: () => void m.exportJson(invoice.id) },
-              { label: t("facturas.enviar"), disabled: !issued, onSelect: () => { c.vf.selectInvoice(invoice.id); go("#/verifactu"); } },
+              { label: t("facturas.enviar"), disabled: !issued, onSelect: () => { c.vf.selectInvoice(invoice.id); go(href({ section: "verifactu" })); } },
               { label: t("facturas.rectificar"), disabled: !issued || invoice.kind === "Rectifying", onSelect: () => go(href({ section: "facturas", id: invoice.id, action: "rectificar" })) },
-              { label: t("facturas.anular"), danger: true, disabled: !issued, onSelect: () => setToVoid(invoice) },
+              { label: t("facturas.anular"), danger: true, disabled: !issued && invoice.status !== "VoidRejected", onSelect: () => setToVoid(invoice) },
             ];
           }}
           footer={
             <div className="cf-row cf-between">
               <strong>{t("facturas.enVista", { n: rows.length })}</strong>
               <span className="cf-row">
-                <Button size="sm" variant="ghost" disabled={m.pages.invoice === 0} onClick={() => void m.changePage("invoice", m.pages.invoice - 1)}>
-                  {t("comun.anterior")}
-                </Button>
-                <span className="m bdr-small">{t("comun.pagina", { n: m.pages.invoice + 1 })}</span>
-                <Button size="sm" variant="ghost" disabled={m.invoices.length < 25} onClick={() => void m.changePage("invoice", m.pages.invoice + 1)}>
-                  {t("comun.siguiente")}
-                </Button>
+                <Pager page={m.pages.invoice} count={m.invoices.length} onPage={(page) => void m.changePage("invoice", page)} />
                 <strong className="m">{formatCents(pageTotal)}</strong>
               </span>
             </div>
@@ -245,5 +255,54 @@ function FilterSelect({ label, value, onChange, options }: { label: string; valu
         ))}
       </select>
     </label>
+  );
+}
+
+/**
+ * X1 · Libro registro de facturas expedidas: desplegable con el periodo (trimestre del año fiscal o
+ * rango libre) y botón que pide la ruta con el diálogo nativo. Exporta la empresa activa.
+ * Casilla «Incluir facturas anuladas» (decisión 15.1, desmarcada = libro de siempre): las anuladas
+ * salen a cero con la columna `estado`. No hay vista previa del libro en pantalla, así que la marca
+ * es esa columna (un CSV no admite color).
+ */
+function LibroExpedidas({ c }: { c: Ctx }) {
+  const { m } = c;
+  const [periodo, setPeriodo] = useState(String(Math.ceil((new Date().getMonth() + 1) / 3)));
+  const [desde, setDesde] = useState("");
+  const [hasta, setHasta] = useState("");
+  const [anuladas, setAnuladas] = useState(false);
+  const [from, to] = periodo === "rango" ? [desde, hasta] : quarterRange(m.fiscalYear, Number(periodo));
+  const reason = !m.company ? t("error.sinEmpresa") : !from || !to || from > to ? t("libro.rangoInvalido") : null;
+  return (
+    <details className="cf-more">
+      <summary className="bdr-btn">{t("libro.boton")}</summary>
+      <div className="cf-more__body cf-more__body--end">
+        <Field label={t("libro.periodo")} wide>
+          <Select value={periodo} onChange={(event) => setPeriodo(event.target.value)}>
+            {[1, 2, 3, 4].map((q) => (
+              <option key={q} value={String(q)}>
+                {t("libro.trimestre", { n: q, anio: m.fiscalYear })}
+              </option>
+            ))}
+            <option value="rango">{t("libro.rango")}</option>
+          </Select>
+        </Field>
+        {periodo === "rango" ? (
+          <>
+            <Field label={t("libro.desde")}>
+              <DateInput value={desde} onChange={(event) => setDesde(event.target.value)} />
+            </Field>
+            <Field label={t("libro.hasta")}>
+              <DateInput value={hasta} onChange={(event) => setHasta(event.target.value)} />
+            </Field>
+          </>
+        ) : null}
+        <Checkbox label={t("libro.incluirAnuladas")} checked={anuladas} onChange={(event) => setAnuladas(event.target.checked)} />
+        <span className="bdr-help cf-wide">{t(anuladas ? "libro.ayudaAnuladas" : "libro.ayuda")}</span>
+        <Button variant="primary" icon="download" disabled={reason !== null} reason={reason} onClick={() => void m.exportLibroExpedidas(from, to, anuladas)}>
+          {t("libro.exportar")}
+        </Button>
+      </div>
+    </details>
   );
 }

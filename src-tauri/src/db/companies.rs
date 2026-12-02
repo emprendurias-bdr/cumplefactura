@@ -29,15 +29,13 @@ pub fn insert_company(conn: &Connection, company: &Company) -> Result<(), String
 pub fn update_company(conn: &Connection, input: &CompanyUpdateInput) -> Result<Company, String> {
     input.validate()?;
     let default_series = input.normalized_default_series();
-    let created_at: String = conn
-        .query_row(
-            "SELECT created_at FROM companies WHERE id = ?1",
-            params![input.id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?
-        .ok_or_else(|| format!("company not found: {}", input.id))?;
+    let created_at: String = query_opt(
+        conn,
+        "SELECT created_at FROM companies WHERE id = ?1",
+        params![input.id],
+        |row| row.get(0),
+    )?
+    .ok_or_else(|| format!("company not found: {}", input.id))?;
 
     conn.execute(
         "UPDATE companies
@@ -83,6 +81,7 @@ pub fn upsert_invoice_series_config(
     let separator = input.normalized_separator();
     let label = input.normalized_label();
     let resolved_series = input.resolved_series();
+    // Comprueba fuera de la transacción: otra instancia podría adelantarse; aceptado en uso local.
     let max_existing =
         max_invoice_number(conn, &input.company_id, input.fiscal_year, &resolved_series)?;
     if input.next_number <= max_existing {
@@ -90,19 +89,56 @@ pub fn upsert_invoice_series_config(
             "next_number must be greater than existing max invoice number {max_existing}"
         ));
     }
+    // RD 1619/2012, art. 6.1.a: numeración correlativa dentro de cada serie; con facturas
+    // emitidas el formato del número queda fijo (decisión 11.2). Se compara con el formato
+    // guardado (sin configuración, el de por defecto: decisión 11.3), no con el de la
+    // petición, para que cambiar `include_year` no salte el bloqueo.
+    let (stored_include_year, stored_separator, stored_padding): (bool, String, i32) = query_opt(
+        conn,
+        "SELECT include_year, separator, padding FROM invoice_series_configs
+         WHERE company_id = ?1 AND fiscal_year = ?2 AND series_code = ?3 AND active = 1",
+        params![input.company_id, input.fiscal_year, series_code],
+        |row| Ok((row.get::<_, i64>(0)? == 1, row.get(1)?, row.get(2)?)),
+    )?
+    .unwrap_or_else(|| {
+        let (separator, padding) = default_number_format();
+        (false, separator, padding)
+    });
+    let stored_series = crate::domain::company::resolve_series(
+        &series_code,
+        input.fiscal_year,
+        stored_include_year,
+    );
+    if (stored_include_year != input.include_year
+        || stored_separator != separator
+        || stored_padding != input.padding)
+        && max_invoice_number(conn, &input.company_id, input.fiscal_year, &stored_series)? > 0
+    {
+        return Err(format!(
+            "La serie {stored_series} ya tiene facturas emitidas; para cambiar el formato crea una serie nueva"
+        ));
+    }
+    // La serie de destino también puede tener facturas con su propio formato.
+    if max_existing > 0 {
+        let (current_separator, current_padding) =
+            invoice_number_format(conn, &input.company_id, input.fiscal_year, &resolved_series)?;
+        if current_separator != separator || current_padding != input.padding {
+            return Err(format!(
+                "La serie {resolved_series} ya tiene facturas emitidas; para cambiar el formato crea una serie nueva"
+            ));
+        }
+    }
 
-    let existing_id: Option<String> = conn
-        .query_row(
-            "SELECT id FROM invoice_series_configs
-             WHERE company_id = ?1 AND fiscal_year = ?2 AND series_code = ?3",
-            params![input.company_id, input.fiscal_year, series_code],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?;
+    let existing_id: Option<String> = query_opt(
+        conn,
+        "SELECT id FROM invoice_series_configs
+         WHERE company_id = ?1 AND fiscal_year = ?2 AND series_code = ?3",
+        params![input.company_id, input.fiscal_year, series_code],
+        |row| row.get(0),
+    )?;
     let id = existing_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let created_at = chrono::Utc::now().to_rfc3339();
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
 
     if input.is_default {
         tx.execute(
@@ -120,14 +156,13 @@ pub fn upsert_invoice_series_config(
 
     tx.execute(
         "INSERT INTO invoice_series_configs
-         (id, company_id, label, series_code, fiscal_year, include_year, separator, padding, next_number, is_default, active, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11)
+         (id, company_id, label, series_code, fiscal_year, include_year, separator, padding, is_default, active, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10)
          ON CONFLICT(company_id, fiscal_year, series_code) DO UPDATE SET
            label = excluded.label,
            include_year = excluded.include_year,
            separator = excluded.separator,
            padding = excluded.padding,
-           next_number = excluded.next_number,
            is_default = excluded.is_default,
            active = 1",
         params![
@@ -139,7 +174,6 @@ pub fn upsert_invoice_series_config(
             if input.include_year { 1 } else { 0 },
             separator,
             input.padding,
-            input.next_number,
             if input.is_default { 1 } else { 0 },
             created_at,
         ],
@@ -158,13 +192,13 @@ pub fn upsert_invoice_series_config(
         ],
     )
     .map_err(db_error)?;
-    tx.commit().map_err(db_error)?;
-
-    let configs = list_invoice_series_configs(conn, &input.company_id, input.fiscal_year)?;
-    configs
+    let saved = list_invoice_series_configs(&tx, &input.company_id, input.fiscal_year)?
         .into_iter()
         .find(|config| config.series_code == series_code)
-        .ok_or_else(|| "invoice series config not found after save".to_string())
+        .ok_or_else(|| "invoice series config not found after save".to_string())?;
+    audit_change(&tx, "invoice_series", &saved.id, "series_saved", &saved)?;
+    tx.commit().map_err(db_error)?;
+    Ok(saved)
 }
 
 pub fn list_invoice_series_configs(
@@ -173,26 +207,25 @@ pub fn list_invoice_series_configs(
     fiscal_year: i32,
 ) -> Result<Vec<InvoiceSeriesConfig>, String> {
     require_company(conn, company_id)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT cfg.id, cfg.company_id, cfg.label, cfg.series_code, cfg.fiscal_year,
-                    cfg.include_year, cfg.separator, cfg.padding,
-                    COALESCE(seq.next_number, cfg.next_number) AS next_number,
-                    cfg.is_default, cfg.active, cfg.created_at
-             FROM invoice_series_configs cfg
-             LEFT JOIN invoice_sequences seq
-               ON seq.company_id = cfg.company_id
-              AND seq.fiscal_year = cfg.fiscal_year
-              AND seq.series = CASE
-                WHEN cfg.include_year = 1 THEN cfg.series_code || cfg.fiscal_year
-                ELSE cfg.series_code
-              END
-             WHERE cfg.company_id = ?1 AND cfg.fiscal_year = ?2 AND cfg.active = 1
-             ORDER BY cfg.is_default DESC, cfg.series_code ASC",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map(params![company_id, fiscal_year], |row| {
+    // El CASE repite `domain::company::resolve_series`: si cambia una, cambiar la otra.
+    query_all(
+        conn,
+        "SELECT cfg.id, cfg.company_id, cfg.label, cfg.series_code, cfg.fiscal_year,
+                cfg.include_year, cfg.separator, cfg.padding,
+                COALESCE(seq.next_number, 1) AS next_number,
+                cfg.is_default, cfg.active, cfg.created_at
+         FROM invoice_series_configs cfg
+         LEFT JOIN invoice_sequences seq
+           ON seq.company_id = cfg.company_id
+          AND seq.fiscal_year = cfg.fiscal_year
+          AND seq.series = CASE
+            WHEN cfg.include_year = 1 THEN cfg.series_code || cfg.fiscal_year
+            ELSE cfg.series_code
+          END
+         WHERE cfg.company_id = ?1 AND cfg.fiscal_year = ?2 AND cfg.active = 1
+         ORDER BY cfg.is_default DESC, cfg.series_code ASC",
+        params![company_id, fiscal_year],
+        |row| {
             let series_code: String = row.get(3)?;
             let fiscal_year: i32 = row.get(4)?;
             let include_year = row.get::<_, i64>(5)? == 1;
@@ -217,30 +250,54 @@ pub fn list_invoice_series_configs(
                 resolved_series,
                 created_at: row.get(11)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
+}
+
+/// (separador, relleno) de una serie sin configuración guardada (decisión 11.3).
+fn default_number_format() -> (String, i32) {
+    (
+        crate::domain::company::DEFAULT_NUMBER_SEPARATOR.to_string(),
+        crate::domain::company::DEFAULT_NUMBER_PADDING,
+    )
+}
+
+/// Separador y relleno de la serie ya resuelta (`A2026`); sin configuración, el formato por defecto.
+pub fn invoice_number_format(
+    conn: &Connection,
+    company_id: &str,
+    fiscal_year: i32,
+    resolved_series: &str,
+) -> Result<(String, i32), String> {
+    // El CASE repite `domain::company::resolve_series`: si cambia una, cambiar la otra.
+    query_opt(
+        conn,
+        "SELECT separator, padding FROM invoice_series_configs
+         WHERE company_id = ?1 AND fiscal_year = ?2 AND active = 1
+           AND CASE WHEN include_year = 1 THEN series_code || fiscal_year ELSE series_code END = ?3",
+        params![company_id, fiscal_year, resolved_series],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .map(|found| found.unwrap_or_else(default_number_format))
 }
 
 pub fn company_tax_id(conn: &Connection, company_id: &str) -> Result<String, String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT tax_id FROM companies WHERE id = ?1",
         params![company_id],
         |row| row.get(0),
-    )
-    .optional()
-    .map_err(db_error)?
+    )?
     .ok_or_else(|| format!("company not found: {company_id}"))
 }
 
 pub(super) fn require_company(conn: &Connection, company_id: &str) -> Result<(), String> {
-    conn.query_row(
+    query_opt(
+        conn,
         "SELECT 1 FROM companies WHERE id = ?1",
         params![company_id],
         |_| Ok(()),
-    )
-    .optional()
-    .map_err(db_error)?
+    )?
     .ok_or_else(|| format!("company not found: {company_id}"))
 }
 
@@ -260,14 +317,12 @@ pub struct CompanySummary {
 }
 
 pub fn list_companies(conn: &Connection) -> Result<Vec<CompanySummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, legal_name, tax_id, address, postal_code, municipality, province, country_code, default_series, created_at, logo_path
-             FROM companies ORDER BY created_at DESC",
-        )
-        .map_err(db_error)?;
-    let rows = stmt
-        .query_map([], |row| {
+    query_all(
+        conn,
+        "SELECT id, legal_name, tax_id, address, postal_code, municipality, province, country_code, default_series, created_at, logo_path
+         FROM companies ORDER BY created_at DESC",
+        [],
+        |row| {
             Ok(CompanySummary {
                 id: row.get(0)?,
                 legal_name: row.get(1)?,
@@ -281,9 +336,8 @@ pub fn list_companies(conn: &Connection) -> Result<Vec<CompanySummary>, String> 
                 created_at: row.get(9)?,
                 logo_path: row.get(10)?,
             })
-        })
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        },
+    )
 }
 
 /// Valida el logo, lo copia en `logos_dir/<company_id>.<ext>` y guarda esa ruta.
@@ -306,7 +360,7 @@ pub fn set_company_logo(
     let target = logos_dir.join(format!("{company_id}.{}", logo.extension));
     fs::write(&target, &bytes).map_err(|err| format!("logo_write_error:{err}"))?;
     let target = target.to_string_lossy().into_owned();
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     let previous: Option<String> = tx
         .query_row(
             "SELECT logo_path FROM companies WHERE id = ?1",
@@ -331,7 +385,7 @@ pub fn set_company_logo(
 /// Quita el logo y borra su copia.
 pub fn clear_company_logo(conn: &mut Connection, company_id: &str) -> Result<(), String> {
     require_company(conn, company_id)?;
-    let tx = conn.transaction().map_err(db_error)?;
+    let tx = write_tx(conn)?;
     let previous: Option<String> = tx
         .query_row(
             "SELECT logo_path FROM companies WHERE id = ?1",

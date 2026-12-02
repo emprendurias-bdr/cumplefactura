@@ -54,25 +54,45 @@ export function installTauriMock(page, seed = null) {
       return rows.slice(p.offset || 0, (p.offset || 0) + (p.limit || 25));
     };
 
+    // Misma regla que Rust (`build_lines`) y `editorTotals` de src/lib/format.ts: base por línea al
+    // céntimo; IVA y recargo sobre la base de cada grupo (calificación, tipo y recargo); redondeo
+    // `round_div` (la mitad se aleja de cero). Se replica porque `addInitScript` no puede importar.
+    function roundDiv(n, d) {
+      const q = Math.trunc(n / d);
+      const r = n - q * d;
+      return 2 * Math.abs(r) >= d ? q + Math.sign(n) : q;
+    }
     function totals(lines) {
-      return lines.reduce(
-        (acc, line) => {
-          const base = Math.trunc((Number(line.quantity) * Number(line.unit_price_cents) * (10000 - Number(line.discount_rate_basis_points ?? 0))) / 10000);
-          const tax = Math.trunc((base * Number(line.tax_rate_basis_points)) / 10000);
-          const withholding = Math.trunc((base * Number(line.withholding_rate_basis_points ?? 0)) / 10000);
-          return {
-            taxable_base_cents: acc.taxable_base_cents + base,
-            tax_cents: acc.tax_cents + tax,
-            withholding_cents: acc.withholding_cents + withholding,
-            total_cents: acc.total_cents + base + tax - withholding,
-          };
-        },
-        { taxable_base_cents: 0, tax_cents: 0, withholding_cents: 0, total_cents: 0 },
-      );
+      const groups = new Map();
+      let base = 0;
+      let withholding = 0;
+      for (const line of lines) {
+        const lineBase = roundDiv(Number(line.quantity) * Number(line.unit_price_cents) * (10000 - Number(line.discount_rate_basis_points ?? 0)), 10000);
+        base += lineBase;
+        withholding += roundDiv(lineBase * Number(line.withholding_rate_basis_points ?? 0), 10000);
+        const tax = Number(line.tax_rate_basis_points ?? 0);
+        const surcharge = Number(line.surcharge_rate_basis_points ?? 0);
+        const key = `${line.vat_treatment ?? "S1"}|${tax}|${surcharge}`;
+        const group = groups.get(key) ?? { base: 0, tax, surcharge };
+        group.base += lineBase;
+        groups.set(key, group);
+      }
+      let tax = 0;
+      let surcharge = 0;
+      for (const group of groups.values()) {
+        tax += roundDiv(group.base * group.tax, 10000);
+        surcharge += roundDiv(group.base * group.surcharge, 10000);
+      }
+      return { taxable_base_cents: base, tax_cents: tax, surcharge_cents: surcharge, withholding_cents: withholding, total_cents: base + tax + surcharge - withholding };
+    }
+    /** `NumSerieFactura` como `format_invoice_number` de Rust (sin serie configurada: `-` y 1 cifra). */
+    function numSerie(companyId, fiscalYear, series, number) {
+      const config = state.seriesConfigs.find((c) => c.company_id === companyId && c.fiscal_year === fiscalYear && c.resolved_series === series && c.active);
+      return `${series}${config?.separator ?? "-"}${String(number).padStart(config?.padding ?? 1, "0")}`;
     }
     const withBase = (lines) =>
       lines.map((line, index) => ({ id: `line-${index}`, ...line, price_pending: Boolean(line.price_pending) && !(line.unit_price_cents > 0), taxable_base_cents: totals([line]).taxable_base_cents }));
-    const today = () => new Date().toISOString().slice(0, 10);
+    const today = () => new Intl.DateTimeFormat("en-CA").format(new Date()); // fecha local del equipo, como Rust y la UI
 
     /* --- R2: cobros, ficha y resumen de factura --- */
     const paidOf = (target) =>
@@ -113,6 +133,7 @@ export function installTauriMock(page, seed = null) {
       return {
         valid: true,
         total_records: state.fiscalRecords.length,
+        audit_total_events: state.audit.length,
         issue_count: 0,
         last_hash_by_company: head ? [{ company_id: head.company_id, last_hash: head.fiscal_hash }] : [],
         issues: [],
@@ -132,6 +153,7 @@ export function installTauriMock(page, seed = null) {
         fiscal_year: draft.fiscal_year,
         series: draft.series,
         number: state.nextInvoiceNumber,
+        num_serie: numSerie(draft.company_id, draft.fiscal_year, draft.series, state.nextInvoiceNumber),
         kind: draft.kind,
         status: "Issued",
         rectifies_invoice_id: draft.rectifies_invoice_id,
@@ -186,6 +208,21 @@ export function installTauriMock(page, seed = null) {
       };
       state.documents = [doc, ...state.documents.filter((d) => d.id !== doc.id)];
       return doc;
+    }
+
+    // S4: cola de remisión simulada; `send` acepta todo lo pendiente.
+    function remisionMock(send) {
+      const pendingOf = () => state.invoices.filter((inv) => inv.number && inv.status === "Issued" && !state.submissions.some((row) => row.invoice_id === inv.id));
+      if (send) {
+        for (const inv of pendingOf()) {
+          state.submissions = [
+            { id: id("submission"), invoice_id: inv.id, fiscal_export_id: id("export"), endpoint_name: state.settings.verifactu_endpoint_name, xml_sha256: hex(99), status: "accepted", csv: "MOCK-CSV", estado_envio: "Correcto", estado_registro: "Correcto", codigo_error: null, descripcion_error: null, tiempo_espera_envio_seconds: null, submitted_at: now() },
+            ...state.submissions,
+          ];
+        }
+      }
+      const pending = pendingOf();
+      return { pending: pending.length, oldest_pending_at: pending[0]?.issued_at ?? null, last_attempt_at: state.submissions[0]?.submitted_at ?? null, next_attempt_at: null, last_error: null, sending_enabled: Boolean(state.settings.aeat_sending_enabled), busy: false };
     }
 
     const handlers = {
@@ -259,7 +296,15 @@ export function installTauriMock(page, seed = null) {
         state.companies = state.companies.map((c) => (c.id === input.company_id ? { ...c, default_series: resolved } : c));
         return config;
       },
-      invoice_next_number_preview: (args) => ({ company_id: args.companyId, fiscal_year: args.fiscalYear, series: args.series, next_number: state.nextInvoiceNumber, source: "browser-smoke-sequence" }),
+      invoice_next_number_preview: (args) => ({
+        company_id: args.companyId,
+        fiscal_year: args.fiscalYear,
+        series: args.series,
+        next_number: state.nextInvoiceNumber,
+        preview: numSerie(args.companyId, args.fiscalYear, args.series, state.nextInvoiceNumber),
+        num_serie: numSerie(args.companyId, args.fiscalYear, args.series, state.nextInvoiceNumber),
+        source: "browser-smoke-sequence",
+      }),
       customer_upsert: (args) => {
         const customer = { ...args.input, id: args.input.id || id("customer"), updated_at: now() };
         state.customers = [customer, ...state.customers.filter((item) => item.id !== customer.id)];
@@ -374,6 +419,7 @@ export function installTauriMock(page, seed = null) {
       invoice_export_pdf: (args) => args.targetPath,
       invoice_export_json: (args) => ({ target_path: args.targetPath, status: "created", notes: ["browser smoke mock"] }),
       invoice_export_csv: (args) => ({ target_path: args.targetPath, status: "created", notes: ["browser smoke mock"] }),
+      libro_expedidas_export: (args) => ({ target_path: args.targetPath, status: "created", notes: ["browser smoke mock"] }),
       fiscal_audit_export: (args) => ({ target_path: args.targetPath, status: "created", notes: ["browser smoke mock"] }),
       rectification_advice: () => ({ reason_code: "R4", method: "I", confidence: "medium", source_refs: [], notes: [], warnings: [] }),
       verifactu_xml_draft_export: (args) => ({
@@ -387,8 +433,16 @@ export function installTauriMock(page, seed = null) {
       }),
       verifactu_xml_anulacion_draft_export: (args) => {
         if (!String(args.reason || "").trim()) throw "reason_required";
-        state.invoices = state.invoices.map((inv) => (inv.id === args.invoiceId ? { ...inv, status: "Void" } : inv));
+        // Como Rust: queda «Anulación pendiente» hasta que la AEAT acepte el registro de anulación.
+        state.invoices = state.invoices.map((inv) => (inv.id === args.invoiceId ? { ...inv, status: "VoidPending" } : inv));
         return { target_path: args.targetPath, status: "draft-created-xsd-valid", xsd_validated: true, export_id: id("export"), xml_sha256: hex(98), xml_bytes: 1024, notes: ["browser smoke mock"] };
+      },
+      invoice_anulacion_rejection: () => null,
+      invoice_void_desist: (args) => {
+        const inv = state.invoices.find((item) => item.id === args.invoiceId);
+        if (inv?.status !== "VoidRejected") throw "anulacion_not_rejected";
+        state.invoices = state.invoices.map((item) => (item.id === args.invoiceId ? { ...item, status: "Issued" } : item));
+        return null;
       },
       verifactu_submit_preflight: (args) => {
         const needsPassword = state.settings.certificate_password_mode !== "env" && !args.input.certificate_password;
@@ -407,25 +461,10 @@ export function installTauriMock(page, seed = null) {
           certificate_expires_in_days: 484,
         };
       },
-      verifactu_submit: (args) => {
-        const row = {
-          id: id("submission"),
-          invoice_id: args.input.invoice_id,
-          fiscal_export_id: args.input.export_id,
-          endpoint_name: state.settings.verifactu_endpoint_name,
-          xml_sha256: args.input.xml_sha256,
-          status: "accepted",
-          csv: "MOCK-CSV",
-          estado_envio: "Correcto",
-          estado_registro: "Correcto",
-          codigo_error: null,
-          descripcion_error: null,
-          tiempo_espera_envio_seconds: 1,
-          submitted_at: new Date(Date.now() - 5000).toISOString(),
-        };
-        state.submissions = [row, ...state.submissions];
-        return { ...row, submission_id: row.id, export_id: row.fiscal_export_id, operation: "RegFactuSistemaFacturacion", http_status: 200, soap_fault: null, external_call_performed: true };
-      },
+      // S4: cola simulada. Pendiente = factura emitida sin envío; la vuelta manual (o con el envío
+      // real encendido) los «acepta» con MOCK-CSV.
+      remision_status: () => remisionMock(false),
+      remision_run: (args) => remisionMock(!args.automatic || Boolean(state.settings.aeat_sending_enabled)),
       verifactu_submission_list: (args) => state.submissions.filter((row) => !args.invoiceId || row.invoice_id === args.invoiceId),
       commercial_document_list: (args) => {
         const f = args.filters || {};

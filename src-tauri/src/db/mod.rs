@@ -328,7 +328,8 @@ pub fn test_conn() -> Connection {
 }
 
 pub(crate) fn db_error(err: rusqlite::Error) -> String {
-    format!("database error: {err}")
+    // Código estable: `errorText` lo enseña como error genérico con detalle.
+    format!("database_error:{err}")
 }
 
 /// Todas las filas de `sql` mapeadas con `f`; cualquier fallo sale como `db_error`.

@@ -15,12 +15,13 @@ type Deps = {
   company: Company | null;
   paths: Record<PathKey, string>;
   setPath: (key: PathKey, value: string) => void;
+  takePath: (key: PathKey) => string;
   exportDir: string;
   appDefaults: AppDefaults | null;
   refreshData: () => Promise<void>;
 };
 
-export function useExports({ company, paths, setPath, exportDir, appDefaults, refreshData }: Deps) {
+export function useExports({ company, paths, setPath, takePath, exportDir, appDefaults, refreshData }: Deps) {
   const [backup, setBackup] = useState<BackupResult | null>(null);
   const [restore, setRestore] = useState<BackupRestoreResult | null>(null);
   const [pdfResult, setPdfResult] = useState<string | null>(null);
@@ -43,7 +44,7 @@ export function useExports({ company, paths, setPath, exportDir, appDefaults, re
     }
   }
 
-  const exportBackup = action(t("ok.copia"), () => invoke<BackupResult>("backup_export", { targetPath: paths.backup }), setBackup);
+  const exportBackup = action(t("ok.copia"), () => invoke<BackupResult>("backup_export", { targetPath: takePath("backup") }), setBackup);
   /** F3: `confirm = false` solo valida; `true` restaura con copia previa y vuelta atrás si falla. */
   const restoreBackup = action(
     null,
@@ -55,15 +56,15 @@ export function useExports({ company, paths, setPath, exportDir, appDefaults, re
   );
   const exportPdf = action(
     t("ok.pdf"),
-    (invoiceId: string) => invoke<string>("invoice_export_pdf", { invoiceId, targetPath: paths.pdf }),
+    (invoiceId: string) => invoke<string>("invoice_export_pdf", { invoiceId, targetPath: takePath("pdf") }),
     setPdfResult,
   );
   const exportJson = action(
     t("ok.json"),
-    (invoiceId: string) => invoke<ExportResult>("invoice_export_json", { invoiceId, targetPath: paths.json }),
+    (invoiceId: string) => invoke<ExportResult>("invoice_export_json", { invoiceId, targetPath: takePath("json") }),
     setJsonResult,
   );
-  const exportCsv = action(t("ok.csv"), () => invoke<ExportResult>("invoice_export_csv", { filters: null, targetPath: paths.csv }), setCsvResult);
+  const exportCsv = action(t("ok.csv"), () => invoke<ExportResult>("invoice_export_csv", { filters: null, targetPath: takePath("csv") }), setCsvResult);
   /** X1: libro registro de expedidas de la empresa activa entre `from` y `to` (ISO); con
    *  `includeVoid`, las anuladas salen a cero y se añade la columna `estado`. Ruta con el
    *  diálogo nativo; si se cancela no hace nada. Rust no sobrescribe un fichero existente. */
@@ -86,7 +87,7 @@ export function useExports({ company, paths, setPath, exportDir, appDefaults, re
   );
   const exportFiscalAudit = action(
     t("ok.auditoria"),
-    () => invoke<ExportResult>("fiscal_audit_export", { filters: null, targetPath: paths.audit }),
+    () => invoke<ExportResult>("fiscal_audit_export", { filters: null, targetPath: takePath("audit") }),
     setAuditExportResult,
   );
 

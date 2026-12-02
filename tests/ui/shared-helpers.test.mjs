@@ -8,11 +8,14 @@ import {
   baseName,
   editorTotals,
   eurosToCents,
+  exportPaths,
   fold,
   invoiceToLines,
   isPricePending,
   lineBaseCents,
   newInvoiceLine,
+  parentDir,
+  renewedPath,
   totalsRows,
 } from "../../src/lib/format.ts";
 import { clockTime, currentYear, todayIso } from "../../src/lib/invoiceDate.ts";
@@ -83,4 +86,16 @@ test("baseName y fold", () => {
   assert.equal(baseName("/home/ana/exports/"), "exports");
   assert.equal(baseName(""), "");
   assert.equal(fold("Álava CAFÉ"), "alava cafe");
+});
+
+test("export paths: same folder, new name on every use", () => {
+  assert.equal(parentDir("C:\\a\\b.pdf"), "C:\\a");
+  assert.equal(parentDir("b.pdf"), "");
+  const renewed = renewedPath("C:\\a\\x.pdf", "pdf");
+  assert.ok(renewed.startsWith("C:\\a\\cumplefactura-factura-"));
+  assert.ok(renewed.endsWith(".pdf"));
+  const first = exportPaths("C:\\a").pdf;
+  const t0 = Date.now();
+  while (Date.now() === t0) {}
+  assert.notEqual(exportPaths("C:\\a").pdf, first);
 });

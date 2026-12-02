@@ -167,7 +167,7 @@ export function useVerifactu(m: Model) {
   const exportXml = action(
     t("ok.xml"),
     async (invoiceId: string) => {
-      const result = await invoke<VerifactuXmlResult>("verifactu_xml_draft_export", { invoiceId, targetPath: m.paths.xml });
+      const result = await invoke<VerifactuXmlResult>("verifactu_xml_draft_export", { invoiceId, targetPath: m.takePath("xml") });
       return { invoiceId, result };
     },
     ({ invoiceId, result }) => {
@@ -186,7 +186,7 @@ export function useVerifactu(m: Model) {
     async (invoiceId: string, reason: string, sinRegistroPrevio = false) => {
       const result = await invoke<VerifactuXmlResult>("verifactu_xml_anulacion_draft_export", {
         invoiceId,
-        targetPath: m.paths.cancelXml,
+        targetPath: m.takePath("cancelXml"),
         reason,
         sinRegistroPrevio,
       });

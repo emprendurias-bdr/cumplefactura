@@ -353,7 +353,17 @@ function joinPath(dir: string, file: string) {
 
 /** Stamp compacto para nombres de export. */
 function timestamp() {
-  return new Date().toISOString().replace(/[-:T.]/g, "").slice(0, 14);
+  return new Date().toISOString().replace(/[-:T.]/g, "").slice(0, 17);
+}
+
+/** Carpeta de `path` (sin separador final); `""` si no tiene. */
+export function parentDir(path: string) {
+  return /[\\/]/.test(path) ? path.replace(/[\\/][^\\/]*$/, "") : "";
+}
+
+/** Misma carpeta, nombre nuevo; con `used` sin carpeta, igual que antes de elegir carpeta. */
+export function renewedPath(used: string, key: PathKey) {
+  return exportPaths(parentDir(used))[key];
 }
 
 function optionalText(value: string) {

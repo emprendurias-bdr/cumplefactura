@@ -766,6 +766,10 @@ fn backup_database_creates_sqlite_file() {
 
     assert!(target.exists());
     assert!(std::fs::metadata(&target).expect("metadata").len() > 0);
+    assert_eq!(
+        backup_database(&conn, &target_str),
+        Err("target_file_exists".to_string())
+    );
     std::fs::remove_file(target).expect("cleanup");
 }
 

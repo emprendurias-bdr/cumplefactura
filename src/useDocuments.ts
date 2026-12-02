@@ -114,7 +114,7 @@ export function useDocuments(m: Model) {
     await load(doc.kind);
   });
   const savePdf = action(t("ok.pdf"), (id: string) =>
-    invoke<{ target_path: string; sha256: string }>("commercial_document_pdf", { id, targetPath: m.paths.pdf }),
+    invoke<{ target_path: string; sha256: string }>("commercial_document_pdf", { id, targetPath: m.takePath("pdf") }),
   );
 
   /** Uno o varios albaranes → borrador de factura, que se abre en el editor. */

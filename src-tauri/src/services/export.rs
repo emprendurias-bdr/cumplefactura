@@ -28,8 +28,8 @@ pub fn write_invoice_json(path: &str, invoice: &InvoicePdfData) -> Result<(), St
     )
 }
 
-/// Exporta un listado de facturas a CSV (MVP: sin filtrar columnas extra).
-pub fn write_invoice_csv(path: &str, invoices: &[InvoiceSummary]) -> Result<(), String> {
+/// Exporta un listado de facturas a CSV (MVP: sin filtrar columnas extra). Devuelve su SHA-256.
+pub fn write_invoice_csv(path: &str, invoices: &[InvoiceSummary]) -> Result<String, String> {
     let mut csv = String::from(
         "id,company_id,customer_id,fiscal_year,series,number,kind,status,total_cents,fiscal_hash,created_at,issued_at,num_serie\n",
     );
@@ -55,17 +55,20 @@ pub fn write_invoice_csv(path: &str, invoices: &[InvoiceSummary]) -> Result<(), 
             cell(invoice.num_serie.as_deref().unwrap_or(""))
         ));
     }
-    write_new_file(path, &csv)
+    write_new_file(path, &csv)?;
+    // El SHA identifica el fichero en la auditoría sin guardar su ruta.
+    Ok(fiscal_contract::sha256_hex(csv.as_bytes()))
 }
 
 /// Informe local: facturas + audit + registros fiscales + resultado de `fiscal_chain::verify`.
+/// Devuelve el SHA-256 de lo escrito.
 pub fn write_fiscal_audit_json(
     path: &str,
     invoices: Vec<InvoiceSummary>,
     audit_events: Vec<AuditSummary>,
     fiscal_records: Vec<FiscalRecordSummary>,
     chain_verification: FiscalChainVerification,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let payload = FiscalAuditExport {
         generated_at: chrono::Utc::now().to_rfc3339(),
         invoices,
@@ -77,10 +80,11 @@ pub fn write_fiscal_audit_json(
             "No external AEAT/FACe/SII/foral call is performed.".to_string(),
         ],
     };
-    write_new_file(
-        path,
-        &serde_json::to_string_pretty(&payload).map_err(|err| format!("json error: {err}"))?,
-    )
+    let json =
+        serde_json::to_string_pretty(&payload).map_err(|err| format!("json error: {err}"))?;
+    write_new_file(path, &json)?;
+    // El SHA identifica el fichero en la auditoría sin guardar su ruta.
+    Ok(fiscal_contract::sha256_hex(json.as_bytes()))
 }
 
 /// Preflight de restore: el origen debe ser fichero `.sqlite`/`.sqlite3`/`.db` existente.

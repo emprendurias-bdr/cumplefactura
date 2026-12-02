@@ -197,16 +197,24 @@ pub fn invoice_export_csv(
 ) -> Result<ExportResult, String> {
     require("target_path", &target_path)?;
     let conn = state.lock()?;
+    export_invoice_csv(&conn, filters, target_path)
+}
+
+pub(crate) fn export_invoice_csv(
+    conn: &rusqlite::Connection,
+    filters: Option<InvoiceListFilters>,
+    target_path: String,
+) -> Result<ExportResult, String> {
     let filtered = filters.is_some();
-    let invoices = db::list_invoices_filtered(&conn, filters.unwrap_or_default())?;
+    let invoices = db::list_invoices_filtered(conn, filters.unwrap_or_default())?;
     db::audited_file_export(
-        &conn,
+        conn,
         &target_path,
         || export::write_invoice_csv(&target_path, &invoices),
-        |tx, ()| {
+        |tx, sha256| {
             let payload =
                 serde_json::json!({ "target_path": target_path, "invoices": invoices.len() });
-            db::audit_change(tx, "export", &target_path, "csv_exported", &payload)
+            db::audit_change(tx, "export", &sha256, "csv_exported", &payload)
         },
     )?;
     Ok(ExportResult {
@@ -230,13 +238,21 @@ pub fn fiscal_audit_export(
 ) -> Result<ExportResult, String> {
     require("target_path", &target_path)?;
     let conn = state.lock()?;
+    export_fiscal_audit(&conn, filters, target_path)
+}
+
+pub(crate) fn export_fiscal_audit(
+    conn: &rusqlite::Connection,
+    filters: Option<InvoiceListFilters>,
+    target_path: String,
+) -> Result<ExportResult, String> {
     let filtered = filters.is_some();
-    let invoices = db::list_invoices_filtered(&conn, filters.unwrap_or_default())?;
-    let (audit_events, fiscal_records) = audit_rows_for(&conn, &invoices, filtered)?;
+    let invoices = db::list_invoices_filtered(conn, filters.unwrap_or_default())?;
+    let (audit_events, fiscal_records) = audit_rows_for(conn, &invoices, filtered)?;
     let note = filters_note(filtered, invoices.len());
-    let verification = fiscal_chain::verify(&conn)?;
+    let verification = fiscal_chain::verify(conn)?;
     db::audited_file_export(
-        &conn,
+        conn,
         &target_path,
         || {
             export::write_fiscal_audit_json(
@@ -247,15 +263,9 @@ pub fn fiscal_audit_export(
                 verification,
             )
         },
-        |tx, ()| {
+        |tx, sha256| {
             let payload = serde_json::json!({ "target_path": target_path, "filtered": filtered });
-            db::audit_change(
-                tx,
-                "export",
-                &target_path,
-                "fiscal_audit_exported",
-                &payload,
-            )
+            db::audit_change(tx, "export", &sha256, "fiscal_audit_exported", &payload)
         },
     )?;
     Ok(ExportResult {
@@ -765,6 +775,45 @@ mod tests {
         let _ = fs::remove_file(&path);
         assert_eq!(id, fiscal_contract::sha256_hex(b"copia"));
         assert!(!id.contains("cf-copia"));
+    }
+
+    /// Exporta a una ruta temporal y devuelve (SHA del fichero, `entity_id` del evento, ruta).
+    fn exported_entity(
+        export: fn(
+            &rusqlite::Connection,
+            Option<InvoiceListFilters>,
+            String,
+        ) -> Result<ExportResult, String>,
+        action: &str,
+    ) -> (String, String, String) {
+        let conn = db::test_conn();
+        let target = std::env::temp_dir().join(format!("cf-{action}-{}", uuid::Uuid::new_v4()));
+        let target_path = target.to_string_lossy().to_string();
+        export(&conn, None, target_path.clone()).expect("export");
+        let sha = fiscal_contract::sha256_hex(&fs::read(&target).expect("read"));
+        let _ = fs::remove_file(&target);
+        let entity_id: String = conn
+            .query_row(
+                "SELECT entity_id FROM audit_events WHERE action = ?1",
+                [action],
+                |row| row.get(0),
+            )
+            .expect("event");
+        (sha, entity_id, target_path)
+    }
+
+    #[test]
+    fn csv_export_audits_sha_not_path() {
+        let (sha, entity_id, path) = exported_entity(export_invoice_csv, "csv_exported");
+        assert_eq!(entity_id, sha);
+        assert!(!entity_id.contains(&path));
+    }
+
+    #[test]
+    fn fiscal_audit_export_audits_sha_not_path() {
+        let (sha, entity_id, path) = exported_entity(export_fiscal_audit, "fiscal_audit_exported");
+        assert_eq!(entity_id, sha);
+        assert!(!entity_id.contains(&path));
     }
 
     #[test]

@@ -37,6 +37,7 @@
 //! - `xml_exported` de la copia con incidencia (`remision.rs:348`): necesita una segunda vuelta.
 //! - `backup_restored` / `backup_restore_rolled_back`: `record_restore_event` es privada del
 //!   comando Tauri y no se alcanza sin `AppHandle`.
+//! - `libro_expedidas_exported`: lo cubre su test en `commands/libros.rs`.
 
 use crate::db::{
     self, AppState, CommercialDocumentInput, CommercialDocumentLine, CommercialSeriesConfigInput,
@@ -56,7 +57,7 @@ use crate::domain::settings::{
 use crate::domain::tax::{TerritoryFlag, VatTreatment};
 use crate::services::audit::{self, AuditEvent};
 use crate::services::sidecar_process::SidecarClient;
-use crate::services::{export, fiscal_chain, libro_registro, pdf, remision, verifactu};
+use crate::services::{export, libro_registro, pdf, remision, verifactu};
 use crate::services::{verifactu::AnulacionFlags, verifactu_submit};
 use fiscal_contract::messages::{ErrorRegistro, InvokeSubmitResponse};
 use rusqlite::Connection;
@@ -751,33 +752,16 @@ fn escenario() -> Escenario {
     )
     .expect("pdf");
 
-    // commands/fiscal.rs `invoice_export_csv` y `fiscal_audit_export` sin filtros.
-    let invoices = db::list_invoices_filtered(&conn, Default::default()).expect("facturas");
+    // commands/fiscal.rs `invoice_export_csv` y `fiscal_audit_export` sin filtros. Se identifican
+    // por su SHA-256; el de la auditoría cambia en cada ejecución (`generated_at`).
     let path = m.ruta("ruta_csv", &dir.join("facturas.csv"));
-    db::audited_file_export(
-        &conn,
-        &path,
-        || export::write_invoice_csv(&path, &invoices),
-        |tx, ()| {
-            let payload = json!({ "target_path": path, "invoices": invoices.len() });
-            db::audit_change(tx, "export", &path, "csv_exported", &payload)
-        },
-    )
-    .expect("csv");
-    let events = db::list_audit_events(&conn).expect("eventos");
-    let records = db::list_fiscal_records(&conn).expect("registros");
-    let verification = fiscal_chain::verify(&conn).expect("cadena");
+    crate::commands::fiscal::export_invoice_csv(&conn, None, path.clone()).expect("csv");
+    let csv_sha = fiscal_contract::sha256_hex(&std::fs::read(&path).expect("csv"));
+    m.add("csv_sha", &csv_sha);
     let path = m.ruta("ruta_auditoria", &dir.join("auditoria.json"));
-    db::audited_file_export(
-        &conn,
-        &path,
-        || export::write_fiscal_audit_json(&path, invoices, events, records, verification),
-        |tx, ()| {
-            let payload = json!({ "target_path": path, "filtered": false });
-            db::audit_change(tx, "export", &path, "fiscal_audit_exported", &payload)
-        },
-    )
-    .expect("auditoría");
+    crate::commands::fiscal::export_fiscal_audit(&conn, None, path.clone()).expect("auditoría");
+    let auditoria_sha = fiscal_contract::sha256_hex(&std::fs::read(&path).expect("auditoría"));
+    m.add("auditoria_sha", &auditoria_sha);
 
     // commands/fiscal.rs `backup_export`: la copia se identifica por su SHA-256.
     let path = m.ruta("ruta_copia", &dir.join("copia.sqlite3"));
@@ -1157,14 +1141,14 @@ const EVENTOS: &[(&str, &str, &str, &str, &str)] = &[
     ),
     (
         "export",
-        "<ruta_csv>",
+        "<csv_sha>",
         "csv_exported",
         "<actor>",
         r#"{"invoices":2,"target_path":"<ruta_csv_js>"}"#,
     ),
     (
         "export",
-        "<ruta_auditoria>",
+        "<auditoria_sha>",
         "fiscal_audit_exported",
         "<actor>",
         r#"{"filtered":false,"target_path":"<ruta_auditoria_js>"}"#,
